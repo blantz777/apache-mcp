@@ -359,6 +359,10 @@ particular virtual host; `apache_directives` for the host and path shows those.
 
 Built with Java 27 to Java 17 bytecode; the MCP Java SDK is the only library.
 
+CI: every push to `master` runs `ci/check.sh` on a clean checkout (Forgejo Actions,
+`.forgejo/workflows/check.yml`): the checks above, then the jar must start and answer an MCP
+`initialize`.
+
 ## Licence
 
 GPL-3.0-or-later. See `LICENSE`.

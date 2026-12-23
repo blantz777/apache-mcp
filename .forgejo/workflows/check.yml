@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Brian Lantz
+# Forgejo Actions: every push to master runs ci/check.sh on a checkout of that commit, kept apart
+# from anyone's working copy. No third-party actions: the checkout is plain git. Only pushes to
+# master start it, so the file that decides what the runner does is always master's own.
+name: check
+
+on:
+  push:
+    branches: [master]
+
+jobs:
+  check:
+    runs-on: defiant
+    timeout-minutes: 30
+    steps:
+      - name: check
+        run: |
+          set -euo pipefail
+          export PATH=$PATH:/opt/homebrew/bin:/opt/local/bin:/usr/bin:/bin
+          dir=$HOME/ai-env/ci/apache-mcp
+          [ -d "$dir/.git" ] || git clone -q "${{ github.event.repository.ssh_url }}" "$dir"
+          git -C "$dir" fetch -q --prune origin
+          git -C "$dir" checkout -q --force --detach "${{ github.sha }}"
+          git -C "$dir" clean -q -fd
+          "$dir/ci/check.sh"
