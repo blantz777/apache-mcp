@@ -13,16 +13,17 @@ path, and has no log filters.
 
 ## How it works
 
-![An MCP client on your computer starts apache-mcp on the web server over ssh; apache-mcp runs httpd's read-only commands, reads the configuration files, fetches mod_status and reads the end of the log files](docs/how-it-works.svg)
+![An MCP client on your computer starts apache-mcp on the web server over ssh; apache-mcp runs httpd's read-only commands, reads the configuration files, fetches mod_status and a probe address, reads the log files and checks the certificates and backends the configuration names](docs/how-it-works.svg)
 
 1. Your MCP client (Claude Code, Claude Desktop or another) starts the jar on the web server
    through ssh and talks to it over that connection. No port is opened on the web server, and the
    program ends when the connection closes.
 2. The program lists its tools. When the assistant calls one, the program does the work on the
    web server and answers in plain text.
-3. The answers come from four places: httpd's own read-only commands, the configuration files
+3. The answers come from five places: httpd's own read-only commands, the configuration files
    (read into a tree, includes followed, every line with its file and number), mod_status' page
-   on loopback, and the end of the log files.
+   and the site's own address, the log files with their rotated copies, and what the
+   configuration names: each site's certificate file and each proxied backend's port.
 4. Before anything is returned, visitors' addresses are masked and passwords are starred.
 
 ## Tools
@@ -34,12 +35,16 @@ path, and has no log filters.
 | `apache_modules` | Loaded modules (`httpd -M`), optionally by name |
 | `apache_config_files` | The configuration files in the order httpd reads them, includes followed |
 | `apache_directives` | The directives that apply to a `host` and `path`, by `kind` (`proxy`, `auth`, `headers`, `rewrite`, `tls`, `logs`, `all`), each with file, line and the sections around it |
-| `apache_configtest` | `httpd -t` on the configuration on disk; with `proposed`, on the configuration on disk **plus that text**, at server level or inside a virtual host (`context`), without installing it |
+| `apache_configtest` | `httpd -t` on the configuration on disk; with `proposed`, on the configuration on disk **plus that text**, at server level or inside a virtual host (`context`), without installing it, and with the paths of the text that the site (`host`) already has |
 | `apache_status` | mod_status' figures (`server-status?auto`) with the workers counted by state |
 | `apache_logs` | The log files that can be read, each with its virtual host |
-| `apache_error_log` | Recent error-log lines, by `level`, `contains`, `host` or `file` |
-| `apache_access_log` | Recent requests by `status` (`404`, `5xx`), `path`, `contains`, `host` or `file`; with `summary` counts by status and the busiest paths and visitors |
-| `apache_reload` | Only with `APACHE_ALLOW_RELOAD=true`: a graceful reload, after `httpd -t` passes |
+| `apache_error_log` | Recent error-log lines, by `level`, `contains`, `host` or `file`, for the last `since` (`30m`, `2h`, `7d`); with `summary` the messages counted by kind (AH code), each with its newest line |
+| `apache_access_log` | Recent requests by `status` (`404`, `5xx`), `path`, `contains`, `host` or `file`, for the last `since`; with `summary` counts by status and the busiest paths and visitors |
+| `apache_certificates` | Each site's certificate: days until it expires (nearest first, `SOON` under 21 days, `EXPIRED` after), its names and its file |
+| `apache_backends` | Whether each server httpd passes requests on to (`ProxyPass`, `BalancerMember`) accepts a connection, and which sites and lines use it |
+| `apache_probe` | Fetches the site's own address (`APACHE_PROBE_URL`) and says what it answered |
+| `apache_diagnose` | All of it in one call: configuration check, files and virtual hosts, workers, probe, certificates near expiry, backends that don't answer, errors in the last hour; what needs attention comes first |
+| `apache_reload` | Only with `APACHE_ALLOW_RELOAD=true`: a graceful reload after `httpd -t` passes, with the site fetched before and after when a probe address is set; `dry_run` does everything but the reload |
 
 ## What it will not do
 
@@ -47,10 +52,14 @@ path, and has no log filters.
   running server is `apache_reload`, which is not even listed unless switched on.
 - **Hand out visitors' addresses.** In log lines the last part of an address is replaced
   (`203.0.113.x`), a signed-in name becomes `-`, and a query string is cut at the `?`. A call
-  returns at most 500 lines, from the last 4 MB of the file. `APACHE_UNMASKED=true` turns the
-  masking off.
+  returns at most 500 lines of at most 800 characters each, from the last 4 MB of a file and at
+  most ten files. `APACHE_UNMASKED=true` turns the masking off.
 - **Read files that are not logs.** A log is read only if the configuration names it
-  (`ErrorLog`, `CustomLog`, `TransferLog`) or you list it in `APACHE_LOGS`.
+  (`ErrorLog`, `CustomLog`, `TransferLog`) or you list it in `APACHE_LOGS`, together with its
+  rotated copies in the same folder. A symbolic link is never followed.
+- **Connect where a tool says.** `apache_backends` connects only to the backends the
+  configuration names, and `apache_probe` only to the address in the settings; a tool's arguments
+  never name an address.
 - **Show passwords.** In `apache_directives` and `apache_vhosts` a directive whose name holds
   `Password`, `Secret` or `PassPhrase`, a `Basic`/`Bearer` credential and a `user:password@` in an
   address are replaced by stars.
@@ -66,6 +75,7 @@ path, and has no log filters.
 | `APACHE_BIN` | the first of `/usr/sbin/httpd`, `/usr/local/apache2/bin/httpd`, `/usr/sbin/apache2ctl`, `/usr/sbin/apachectl`, … | The program asked. On Debian and Ubuntu use `apache2ctl` (it sets the variables the configuration needs) |
 | `APACHE_CONFIG` | what `httpd -V` names | The main configuration file; when set it is also passed to httpd with `-f` |
 | `APACHE_STATUS_URL` | `http://127.0.0.1/server-status?auto` | mod_status' machine-readable page |
+| `APACHE_PROBE_URL` | none | An address of the site itself, fetched by `apache_probe`, `apache_diagnose` and around a reload, e.g. `https://www.example.org/` |
 | `APACHE_LOGS` | none | More log files that may be read, separated by `:` |
 | `APACHE_UNMASKED` | `false` | Return addresses, names and query strings whole |
 | `APACHE_ALLOW_RELOAD` | `false` | List and allow `apache_reload` |
@@ -141,7 +151,8 @@ start with the logs and add the rest only if you need it.
 - **Configuration.** `/etc/httpd` (or `/etc/apache2`) is readable by everyone as installed. A
   file you made private, such as one holding a password, shows up under "Not read" in
   `apache_config_files`.
-- **Certificates.** `httpd -t` looks whether each certificate and key file is there. Where the
+- **Certificates.** `apache_certificates` reads each certificate file (not the key), and
+  `httpd -t` looks whether each certificate and key file is there. Where the
   folder is root's (`/etc/letsencrypt/live` and `archive`), the syntax check fails with "does
   not exist or is empty" although the site is fine. Letting the account pass through the two
   folders, without reading the keys, should be enough:
@@ -244,6 +255,13 @@ With the client on the same machine as httpd, there is no ssh: the client's comm
 You don't call the tools yourself: you ask, and the assistant picks them. What follows shows
 what to ask and what happens.
 
+### Is anything wrong?
+
+Ask just that. The assistant calls `apache_diagnose`, and the answer starts with what needs
+attention: a configuration that fails its check, a certificate that expires within three weeks,
+a backend that doesn't answer, the site not answering, errors in the last hour. Under it is one
+line per check, so you also see what was fine and what could not be checked.
+
 ### Looking around
 
 | You ask | The assistant calls | You get |
@@ -253,6 +271,7 @@ what to ask and what happens.
 | "What happens to a request for www.example.org/music/song.mp3?" | `apache_directives` with `host` and `path` | The proxy, access, header and rewrite lines that apply, each with file and line |
 | "Who may reach /spock/?" | `apache_directives` with `kind: auth` | Only the access rules for that path |
 | "How busy is the server?" | `apache_status` | Requests per second, busy and idle workers, what the workers are doing |
+| "When do the certificates run out?" | `apache_certificates` | Each site's certificate with the days left, the nearest first |
 
 ### Checking a change before it goes in
 
@@ -268,26 +287,32 @@ at the file that holds them, and ask whether they will load:
 > </Location>
 > ```
 
-The assistant calls `apache_configtest` with `proposed` and `context: vhost` and reports
-`PASSED`, or `FAILED` with httpd's own message and the line of your text it is about. Then:
+The assistant calls `apache_configtest` with `proposed`, `context: vhost` and the site as `host`,
+and reports `PASSED`, or `FAILED` with httpd's own message and the line of your text it is
+about. Under the verdict it lists the paths of your text that the site already has, for example
+"line 1, /demo/music/: the same path as `<Location "/demo/music/">` at site.conf:41", so you see
+before installing that a path would be set twice or sits under another rule. Then:
 
-1. Ask what already applies to the path ("what applies to /demo/music/ on www.example.org?"), to
-   see what your lines will sit beside.
-2. Install the lines yourself. The server never writes a configuration file.
-3. Ask for a check of the configuration on disk (`apache_configtest` without `proposed`).
-4. Reload httpd yourself, or let the assistant do it if you switched `apache_reload` on.
+1. Install the lines yourself. The server never writes a configuration file.
+2. Ask for a check of the configuration on disk (`apache_configtest` without `proposed`).
+3. Reload httpd yourself. If you switched `apache_reload` on, ask for a dry run first: it checks
+   the configuration and the site and says what would run. The real reload then fetches the site
+   before and after, and warns if it answered before and not after.
 
 ### Finding out what went wrong
 
 | You ask | The assistant calls | You get |
 |---|---|---|
-| "Any errors in the last while?" | `apache_error_log` with `level: error` | The newest lines at that level or graver |
-| "Why is /music/ answering 502?" | `apache_access_log` with `status: 5xx`, `path: /music/`, then `apache_error_log` with `contains: proxy` | The failing requests and the proxy's own complaints |
+| "Any errors in the last hour?" | `apache_error_log` with `level: error`, `since: 1h` | The lines at that level or graver from the last hour |
+| "What kinds of error did we have this week?" | `apache_error_log` with `summary: true`, `since: 7d` | Each kind of message with its count and newest line, rotated logs included |
+| "Why is /music/ answering 502?" | `apache_backends`, then `apache_access_log` with `status: 5xx`, `path: /music/` and `apache_error_log` with `contains: proxy` | Whether the backend behind it accepts connections, the failing requests and the proxy's own complaints |
 | "What is being asked for most on www.example.org?" | `apache_access_log` with `host` and `summary: true` | Counts by status, the ten busiest paths and visitors |
 | "Which logs can you read?" | `apache_logs` | Every log the configuration names, with its site, and which ones the account cannot read |
 
-Log answers hold at most 500 lines from the last 4 MB of a file, with visitors' addresses
-masked, as described under "What it will not do".
+Log answers hold at most 500 lines, with visitors' addresses masked, as described under "What it
+will not do". Without `since` only the current log is read; with it, rotated copies
+(`access_log-20261220`, `error.log.1`, `error.log.2.gz`) are read too, as far back as the time
+asked for and 30 days at most.
 
 ### The rights it needs, in short
 
@@ -316,7 +341,14 @@ particular virtual host; `apache_directives` for the host and path shows those.
 - Access logs are read in the common and combined formats, with or without a leading virtual
   host. Lines in another format are returned as they are (IPv4 addresses masked) and cannot be
   filtered by status or path.
-- Rotated and compressed logs are not read.
+- A time span is worked out from each line's own time; a log in a format without one cannot be
+  cut by `since`.
+- `apache_backends` shows that a port accepts connections, not that the right thing answers
+  there. Backends reached through a Unix socket are left out.
+- `apache_certificates` reads the first certificate in each `SSLCertificateFile`. Certificates
+  set another way (mod_md, `SSLCertificateFile` with an engine or a variable) are not seen.
+- `httpd -k graceful`, the default reload command, starts httpd when it is not running. Set
+  `APACHE_RELOAD_COMMAND` (for example `sudo systemctl reload httpd`) where that matters.
 
 ## Build
 

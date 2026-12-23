@@ -9,11 +9,6 @@ import io.modelcontextprotocol.server.McpServerFeatures.SyncToolSpecification;
 import io.modelcontextprotocol.server.McpSyncServer;
 import io.modelcontextprotocol.server.transport.StdioServerTransportProvider;
 import io.modelcontextprotocol.spec.McpSchema;
-import java.io.IOException;
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -32,10 +27,11 @@ public final class Main {
   private static final String INSTRUCTIONS =
       """
       Apache HTTP Server on the host this server runs on: its configuration, live status and logs. \
-      Everything is read-only unless the operator switched the reload tool on. To see what a \
-      request meets, call apache_directives with its host and path. Before a configuration change \
-      is installed, call apache_configtest with the proposed text. Log lines come with visitors' \
-      addresses masked and query strings cut, unless the operator chose otherwise.""";
+      Everything is read-only unless the operator switched the reload tool on. For "is anything \
+      wrong?" start with apache_diagnose. To see what a request meets, call apache_directives \
+      with its host and path. Before a configuration change is installed, call apache_configtest \
+      with the proposed text and the host it is for. Log lines come with visitors' addresses \
+      masked and query strings cut, unless the operator chose otherwise.""";
 
   private Main() {}
 
@@ -48,7 +44,7 @@ public final class Main {
     final McpJsonMapper json = McpJsonDefaults.getMapper();
     final Settings settings = Settings.from(System.getenv());
     final ApacheService service =
-        new ApacheService(settings, new Exec(Duration.ofSeconds(30)), Main::fetch);
+        new ApacheService(settings, new Exec(Duration.ofSeconds(30)), new Network(), java.time.Clock.systemDefaultZone());
     final McpSyncServer server =
         McpServer.sync(new StdioServerTransportProvider(json))
             .serverInfo("apache-mcp", VERSION)
@@ -59,24 +55,6 @@ public final class Main {
     Runtime.getRuntime().addShutdownHook(new Thread(server::close));
   }
 
-  /** Fetches the status page; the address comes from the operator's settings, never from a tool. */
-  static String fetch(final String url) throws IOException {
-    final HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
-    try {
-      final HttpResponse<String> response =
-          client.send(
-              HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(10)).build(),
-              HttpResponse.BodyHandlers.ofString());
-      if (response.statusCode() != 200) {
-        throw new IOException("status " + response.statusCode());
-      }
-      return response.body();
-    } catch (InterruptedException e) {
-      Thread.currentThread().interrupt();
-      throw new IOException("interrupted", e);
-    }
-  }
-
   /** How a tool turns its arguments into text. */
   @FunctionalInterface
   interface Handler {
@@ -84,12 +62,16 @@ public final class Main {
   }
 
   private static final String NONE = "{\"type\":\"object\",\"properties\":{}}";
+  private static final String HOST =
+      "{\"type\":\"object\",\"properties\":{\"host\":{\"type\":\"string\",\"description\":\"Only the sites that answer to this host name. Default: every site.\"}}}";
   private static final String LOG_PICK =
       """
       "host":{"type":"string","description":"Read this virtual host's own log. Default: the server's."},
       "file":{"type":"string","description":"Read this file instead; it must be one apache_logs lists."},
       "lines":{"type":"integer","description":"How many lines, newest last. Default 50, at most 500."},
-      "contains":{"type":"string","description":"Only lines that hold this text."}""";
+      "contains":{"type":"string","description":"Only lines that hold this text."},
+      "since":{"type":"string","description":"Only the last so long: a number and m, h or d, e.g. 30m, 2h, 7d. Rotated copies of the log are read too when it reaches that far back."},
+      "summary":{"type":"boolean","description":"Counts instead of lines."}""";
 
   static List<SyncToolSpecification> tools(
       final ApacheService service, final McpJsonMapper json, final boolean reload) {
@@ -133,14 +115,16 @@ public final class Main {
         tool(json, true, "apache_configtest",
             "Check the configuration's syntax (httpd -t). With proposed, check the configuration"
                 + " on disk with that text added, without installing it: use it before a change"
-                + " goes in. Nothing on the server is changed. A proposed text may not hold"
-                + " LoadModule, LoadFile, Include or Perl lines.",
+                + " goes in. The answer also lists the paths of the proposed text that the"
+                + " configuration already has. Nothing on the server is changed. A proposed text"
+                + " may not hold LoadModule, LoadFile, Include or Perl lines.",
             """
             {"type":"object","properties":{
               "proposed":{"type":"string","description":"Configuration text to check together with what is on disk. Default: check only what is on disk."},
-              "context":{"type":"string","enum":["server","vhost"],"description":"Where the text would go: at server level (default), or inside a virtual host."}}}
+              "context":{"type":"string","enum":["server","vhost"],"description":"Where the text would go: at server level (default), or inside a virtual host."},
+              "host":{"type":"string","description":"The site the text is meant for: its paths are compared with that site's and the server's. Default: with every site's."}}}
             """,
-            a -> service.configtest(string(a, "proposed"), string(a, "context"))));
+            a -> service.configtest(string(a, "proposed"), string(a, "context"), string(a, "host"))));
     tools.add(
         tool(json, true, "apache_status",
             "Live figures from mod_status: uptime, requests and bytes per second, busy and idle"
@@ -153,10 +137,11 @@ public final class Main {
             NONE, a -> service.logs()));
     tools.add(
         tool(json, true, "apache_error_log",
-            "Recent lines of an error log. Visitors' addresses are masked.",
+            "Recent lines of an error log, or with summary=true its messages counted by kind"
+                + " (AH code), each with its newest line. Visitors' addresses are masked.",
             "{\"type\":\"object\",\"properties\":{" + LOG_PICK
                 + ",\"level\":{\"type\":\"string\",\"description\":\"Only lines at least this grave: emerg, alert, crit, error, warn, notice, info or debug.\"}}}",
-            a -> service.errorLog(string(a, "file"), string(a, "host"), string(a, "level"), string(a, "contains"), integer(a, "lines", 50))));
+            a -> service.errorLog(string(a, "file"), string(a, "host"), string(a, "level"), string(a, "contains"), integer(a, "lines", 50), string(a, "since"), bool(a, "summary"))));
     tools.add(
         tool(json, true, "apache_access_log",
             "Recent requests from an access log, or with summary=true counts by status and the"
@@ -165,18 +150,46 @@ public final class Main {
             "{\"type\":\"object\",\"properties\":{" + LOG_PICK
                 + """
                 ,"status":{"type":"string","description":"Only this status (404) or class (5xx)."},
-                "path":{"type":"string","description":"Only paths that start with this."},
-                "summary":{"type":"boolean","description":"Counts instead of lines."}}}
+                "path":{"type":"string","description":"Only paths that start with this."}}}
                 """,
             a -> service.accessLog(string(a, "file"), string(a, "host"),
                 new Logs.Filter(string(a, "status"), string(a, "path"), string(a, "contains")),
-                integer(a, "lines", 50), Boolean.parseBoolean(string(a, "summary")))));
+                integer(a, "lines", 50), bool(a, "summary"), string(a, "since"))));
+    tools.add(
+        tool(json, true, "apache_certificates",
+            "Each site's TLS certificate: the days until it expires (the nearest first, marked"
+                + " SOON under 21 days and EXPIRED after), its names and its file.",
+            HOST, a -> service.certificates(string(a, "host"))));
+    tools.add(
+        tool(json, true, "apache_backends",
+            "Whether each server that httpd passes requests on to (ProxyPass, BalancerMember)"
+                + " accepts a connection, with the sites and lines that use it. Use it when a"
+                + " proxied path answers 502 or 503.",
+            HOST, a -> service.backends(string(a, "host"))));
+    tools.add(
+        tool(json, true, "apache_probe",
+            "Fetch the site's own address as the operator set it and say what it answered:"
+                + " whether the site is up, seen from the server itself.",
+            NONE, a -> service.probe()));
+    tools.add(
+        tool(json, true, "apache_diagnose",
+            "Everything at once, for 'is anything wrong?': the configuration check, the files"
+                + " and virtual hosts, workers, the site's probe, certificates near expiry,"
+                + " backends that do not answer and errors in the last hour. What needs"
+                + " attention comes first.",
+            NONE, a -> service.diagnose()));
     if (reload) {
       tools.add(
           tool(json, false, "apache_reload",
               "Reload httpd gracefully so it takes up the configuration on disk. The"
-                  + " configuration is checked first, and nothing is reloaded if the check fails.",
-              NONE, a -> service.reload()));
+                  + " configuration is checked first, and nothing is reloaded if the check fails."
+                  + " With a probe address set, the site is fetched before and after. Use"
+                  + " dry_run first to see what would happen.",
+              """
+              {"type":"object","properties":{
+                "dry_run":{"type":"boolean","description":"Check the configuration and the site, and say what would run, without reloading."}}}
+              """,
+              a -> service.reload(bool(a, "dry_run"))));
     }
     return tools;
   }
@@ -216,6 +229,10 @@ public final class Main {
   static String string(final Map<String, Object> a, final String name) {
     final Object value = a.get(name);
     return value == null ? "" : value.toString();
+  }
+
+  static boolean bool(final Map<String, Object> a, final String name) {
+    return Boolean.parseBoolean(string(a, name));
   }
 
   static int integer(final Map<String, Object> a, final String name, final int fallback) {

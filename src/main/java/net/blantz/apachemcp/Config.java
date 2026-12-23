@@ -27,6 +27,7 @@ record Config(List<Node> top, List<Path> files, List<String> problems, Path serv
 
   private static final Set<String> PATH_FIRST =
       Set.of("proxypass", "proxypassreverse", "alias", "scriptalias");
+  private static final Set<String> CLAIMING = Set.of("proxypass", "alias", "scriptalias");
   private static final Set<String> PATTERN_FIRST =
       Set.of("proxypassmatch", "aliasmatch", "scriptaliasmatch");
   private static final Set<String> LOGS = Set.of("errorlog", "customlog", "transferlog");
@@ -247,6 +248,69 @@ record Config(List<Node> top, List<Path> files, List<String> problems, Path serv
     }
   }
 
+  /** The virtual host a directive belongs to, by its label; blank at server level. */
+  String site(final List<Node> context) {
+    return context.stream()
+        .filter(section -> section.is("VirtualHost"))
+        .findFirst()
+        .map(section -> vhostOf(section).label())
+        .orElse("");
+  }
+
+  /**
+   * A path the configuration lays claim to: a {@code <Location>}, or a directive that names a
+   * path of its own, such as ProxyPass or Alias.
+   *
+   * @param path the path
+   * @param node the section or directive
+   * @param site its virtual host's label, blank at server level
+   */
+  record Claim(String path, Node node, String site) {
+
+    /** How this claim meets another: "the same path", "under" or "over" it, or null. */
+    String meets(final Claim other) {
+      final String mine = path.replaceFirst("(?<=.)/$", "");
+      final String theirs = other.path.replaceFirst("(?<=.)/$", "");
+      if (mine.equals(theirs)) {
+        return "the same path as";
+      }
+      return under(theirs, mine) ? "under" : under(mine, theirs) ? "over" : null;
+    }
+  }
+
+  /**
+   * The paths claimed at server level and in the virtual hosts that answer to a host.
+   *
+   * @param host a host name, blank for every virtual host
+   */
+  List<Claim> claims(final String host) {
+    final List<Claim> claims = new ArrayList<>();
+    claims(top, "", host, claims);
+    return claims;
+  }
+
+  private void claims(final List<Node> nodes, final String site, final String host, final List<Claim> claims) {
+    for (final Node node : nodes) {
+      final String first = node.first();
+      if (!node.section()) {
+        if (CLAIMING.contains(node.lower()) && first.startsWith("/")) {
+          claims.add(new Claim(first, node, site));
+        }
+      } else if (node.is("VirtualHost")) {
+        final Vhost vhost = vhostOf(node);
+        if (host.isEmpty() || vhost.answers(host)) {
+          claims(node.children(), vhost.label(), host, claims);
+        }
+      } else if (node.is("Location")) {
+        if (first.startsWith("/")) {
+          claims.add(new Claim(first, node, site));
+        }
+      } else {
+        claims(node.children(), site, host, claims);
+      }
+    }
+  }
+
   /**
    * A log file the configuration names.
    *
@@ -266,13 +330,7 @@ record Config(List<Node> top, List<Path> files, List<String> problems, Path serv
       if (!LOGS.contains(node.lower()) || target.isEmpty() || target.startsWith("|") || target.contains(":") && !target.startsWith("/")) {
         continue;
       }
-      final String vhost =
-          found.context().stream()
-              .filter(section -> section.is("VirtualHost"))
-              .findFirst()
-              .map(section -> vhostOf(section).label())
-              .orElse("");
-      logs.add(new LogFile(resolve(target), node.is("ErrorLog"), vhost, node));
+      logs.add(new LogFile(resolve(target), node.is("ErrorLog"), site(found.context()), node));
     }
     return logs;
   }

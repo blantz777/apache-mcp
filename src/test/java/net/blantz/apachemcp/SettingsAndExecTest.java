@@ -21,6 +21,7 @@ class SettingsAndExecTest {
     assertThat(settings.bin()).isEqualTo("/usr/sbin/apache2ctl");
     assertThat(settings.configRoot()).isEmpty();
     assertThat(settings.statusUrl()).isEqualTo("http://127.0.0.1/server-status?auto");
+    assertThat(settings.probeUrl()).isEmpty();
     assertThat(settings.extraLogs()).isEmpty();
     assertThat(settings.unmasked()).isFalse();
     assertThat(settings.reload()).isEmpty();
@@ -41,6 +42,7 @@ class SettingsAndExecTest {
                 "APACHE_CONFIG", "/opt/httpd/conf/httpd.conf",
                 "APACHE_STATUS_URL", "http://127.0.0.1:8080/status?auto",
                 "APACHE_LOGS", "/var/log/a.log" + File.pathSeparator + " " + File.pathSeparator + "/var/log/x/../b.log",
+                "APACHE_PROBE_URL", " https://www.example.test/ ",
                 "APACHE_UNMASKED", "TRUE",
                 "APACHE_ALLOW_RELOAD", "true"),
             path -> true);
@@ -48,8 +50,10 @@ class SettingsAndExecTest {
     assertThat(settings.configRoot()).isEqualTo("/opt/httpd/conf/httpd.conf");
     assertThat(settings.statusUrl()).isEqualTo("http://127.0.0.1:8080/status?auto");
     assertThat(settings.extraLogs()).containsExactly(Path.of("/var/log/a.log"), Path.of("/var/log/b.log"));
+    assertThat(settings.probeUrl()).isEqualTo("https://www.example.test/");
     assertThat(settings.unmasked()).isTrue();
-    assertThat(settings.reload()).containsExactly("/opt/httpd/bin/httpd", "-k", "graceful");
+    assertThat(settings.reload()).containsExactly("/opt/httpd/bin/httpd", "-k", "graceful", "-f", "/opt/httpd/conf/httpd.conf");
+    assertThat(Settings.from(Map.of("APACHE_BIN", "httpd", "APACHE_ALLOW_RELOAD", "true")).reload()).containsExactly("httpd", "-k", "graceful");
   }
 
   @Test

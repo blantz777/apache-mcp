@@ -48,7 +48,8 @@ class MainTest {
     assertThat(readOnly).extracting(t -> t.tool().name())
         .containsExactly(
             "apache_info", "apache_vhosts", "apache_modules", "apache_config_files", "apache_directives",
-            "apache_configtest", "apache_status", "apache_logs", "apache_error_log", "apache_access_log");
+            "apache_configtest", "apache_status", "apache_logs", "apache_error_log", "apache_access_log",
+            "apache_certificates", "apache_backends", "apache_probe", "apache_diagnose");
     assertThat(readOnly).allSatisfy(t -> {
       assertThat(t.tool().annotations().readOnlyHint()).isTrue();
       assertThat(t.tool().annotations().destructiveHint()).isFalse();
@@ -56,10 +57,10 @@ class MainTest {
       assertThat(t.tool().inputSchema().get("type")).isEqualTo("object");
     });
     final List<SyncToolSpecification> all = Main.tools(service(), McpJsonDefaults.getMapper(), true);
-    assertThat(all).hasSize(11);
-    assertThat(all.get(10).tool().name()).isEqualTo("apache_reload");
-    assertThat(all.get(10).tool().annotations().readOnlyHint()).isFalse();
-    assertThat(all.get(10).tool().annotations().idempotentHint()).isFalse();
+    assertThat(all).hasSize(15);
+    assertThat(all.get(14).tool().name()).isEqualTo("apache_reload");
+    assertThat(all.get(14).tool().annotations().readOnlyHint()).isFalse();
+    assertThat(all.get(14).tool().annotations().idempotentHint()).isFalse();
   }
 
   @Test
@@ -78,6 +79,14 @@ class MainTest {
     assertThat(call(tools, "apache_error_log", Map.of("level", "loud"))).startsWith("ERROR level is one of");
     assertThat(call(tools, "apache_error_log", Map.of("file", "/x", "host", "h", "contains", "c", "lines", 3))).startsWith("ERROR /x is not a log file");
     assertThat(call(tools, "apache_access_log", Map.of("status", "404", "path", "/", "summary", true))).startsWith("ERROR The configuration names no access log");
+    assertThat(call(tools, "apache_error_log", Map.of("since", "soon"))).startsWith("ERROR since is a number and m, h or d");
+    assertThat(call(tools, "apache_access_log", Map.of("since", "soon"))).startsWith("ERROR since is a number");
+    assertThat(call(tools, "apache_certificates", Map.of("host", "a.test"))).isEqualTo("No SSLCertificateFile applies to a.test.");
+    assertThat(call(tools, "apache_backends", Map.of())).isEqualTo("No ProxyPass or BalancerMember names a backend.");
+    assertThat(call(tools, "apache_probe", Map.of())).startsWith("ERROR No probe address is set");
+    assertThat(call(tools, "apache_diagnose", Map.of())).startsWith("1 thing(s) need attention:\n  Configuration not fully read: Cannot read /etc/httpd/conf/httpd.conf");
+    assertThat(call(tools, "apache_configtest", Map.of("proposed", "Alias /a /b", "host", "a.test"))).contains("already in the configuration for a.test.");
+    assertThat(call(tools, "apache_reload", Map.of("dry_run", true))).startsWith("DRY RUN: nothing was reloaded.");
     ran.clear();
     assertThat(call(tools, "apache_reload", Map.of())).startsWith("RELOADED gracefully");
     assertThat(ran).containsExactly(List.of("httpd", "-t"), List.of("httpd", "-k", "graceful"));
@@ -106,6 +115,11 @@ class MainTest {
     assertThat(Main.integer(a, "absent", 50)).isEqualTo(50);
     assertThat(Main.string(a, "number")).isEqualTo("7");
     assertThat(Main.string(a, "absent")).isEmpty();
+    a.put("yes", true);
+    a.put("word", "TRUE");
+    assertThat(Main.bool(a, "yes")).isTrue();
+    assertThat(Main.bool(a, "word")).isTrue();
+    assertThat(Main.bool(a, "absent")).isFalse();
   }
 
   @Test
@@ -129,11 +143,18 @@ class MainTest {
     server.start();
     try {
       final String base = "http://127.0.0.1:" + server.getAddress().getPort();
-      assertThat(Main.fetch(base + "/server-status?auto")).isEqualTo("BusyWorkers: 3\n");
-      assertThatThrownBy(() -> Main.fetch(base + "/other")).isInstanceOf(IOException.class).hasMessage("status 403");
+      assertThat(new Network().get(base + "/server-status?auto")).isEqualTo("BusyWorkers: 3\n");
+      assertThatThrownBy(() -> new Network().get(base + "/other")).isInstanceOf(IOException.class).hasMessage("status 403");
       Thread.currentThread().interrupt();
-      assertThatThrownBy(() -> Main.fetch(base + "/server-status")).isInstanceOf(IOException.class).hasMessage("interrupted");
+      assertThatThrownBy(() -> new Network().get(base + "/server-status")).isInstanceOf(IOException.class).hasMessage("interrupted");
       assertThat(Thread.interrupted()).isTrue();
+      final Network network = new Network();
+      assertThat(network.status(base + "/server-status")).isEqualTo(200);
+      assertThat(network.status(base + "/other")).isEqualTo(403);
+      network.connect("127.0.0.1", server.getAddress().getPort());
+      final int port = server.getAddress().getPort();
+      server.stop(0);
+      assertThatThrownBy(() -> network.connect("127.0.0.1", port)).isInstanceOf(IOException.class);
     } finally {
       server.stop(0);
     }

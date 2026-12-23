@@ -131,11 +131,11 @@ class ApacheServiceTest {
     assertThat(ran.get(0)).containsExactly("httpd", "-V", "-f", other.toString());
     assertThat(service.vhosts()).startsWith("The configuration has no <VirtualHost>: the server itself answers every request.\n");
     assertThat(service.logs()).isEqualTo("The configuration names no log file. Set APACHE_LOGS to the ones to read.");
-    assertThat(service.configtest("", "")).startsWith("PASSED");
+    assertThat(service.configtest("", "", "")).startsWith("PASSED");
     assertThat(ran.get(ran.size() - 1)).containsExactly("httpd", "-t", "-f", other.toString());
-    assertThatThrownBy(() -> service.errorLog("", "", "", "", 5))
+    assertThatThrownBy(() -> service.errorLog("", "", "", "", 5, "", false))
         .hasMessage("The configuration names no error log file. Name one with file (apache_logs lists them).");
-    assertThatThrownBy(() -> service.accessLog("", "", new Logs.Filter("", "", ""), 5, false))
+    assertThatThrownBy(() -> service.accessLog("", "", new Logs.Filter("", "", ""), 5, false, ""))
         .hasMessage("The configuration names no access log file. Name one with file (apache_logs lists them).");
   }
 
@@ -189,21 +189,21 @@ class ApacheServiceTest {
 
   @Test
   void checksTheConfigurationOnDisk() throws IOException {
-    assertThat(service().configtest(" ", "ignored")).isEqualTo("PASSED: the configuration on disk\nSyntax OK");
+    assertThat(service().configtest(" ", "ignored", "")).isEqualTo("PASSED: the configuration on disk\nSyntax OK");
     assertThat(ran).containsExactly(List.of("httpd", "-t"));
     testExit = 1;
     testOutput = "AH00526: Syntax error on line 3\n";
-    assertThat(service().configtest("", "")).isEqualTo("FAILED: the configuration on disk\nAH00526: Syntax error on line 3");
+    assertThat(service().configtest("", "", "")).isEqualTo("FAILED: the configuration on disk\nAH00526: Syntax error on line 3");
   }
 
   @Test
   void checksAProposedPieceTogetherWithWhatIsOnDisk() throws IOException {
-    final String said = service().configtest("<Location /demo/>\n  RequestHeader set X-Demo 1\n</Location>", "");
+    final String said = service().configtest("<Location /demo/>\n  RequestHeader set X-Demo 1\n</Location>", "", "");
     assertThat(said)
-        .startsWith("PASSED: the configuration on disk with the proposed piece added at server level\nAH00526: Syntax error on line 2 of the proposed configuration, from the check's wrapper\n\nThis checks syntax");
+        .startsWith("PASSED: the configuration on disk with the proposed piece added at server level\nAH00526: Syntax error on line 2 of the proposed configuration, from the check's wrapper\n\nNo path in the proposed piece is already in the configuration.\n\nThis checks syntax");
     assertThat(piece).isEqualTo("<Location /demo/>\n  RequestHeader set X-Demo 1\n</Location>\n");
     assertThat(wrapper).startsWith("Include \"" + root.resolve("conf/httpd.conf") + "\"\nInclude \"").endsWith("proposed.conf\"\n");
-    final List<String> check = ran.get(ran.size() - 1);
+    final List<String> check = ran.stream().filter(c -> c.contains("-t")).findFirst().orElseThrow();
     assertThat(check.subList(0, 3)).containsExactly("httpd", "-t", "-f");
     assertThat(Path.of(check.get(3)).getParent()).doesNotExist();
   }
@@ -211,29 +211,29 @@ class ApacheServiceTest {
   @Test
   void checksAProposedPieceInsideAVirtualHost() throws IOException {
     testExit = 1;
-    assertThat(service().configtest("Header set X y\n", " VHOST "))
+    assertThat(service().configtest("Header set X y\n", " VHOST ", ""))
         .startsWith("FAILED: the configuration on disk with the proposed piece added at virtual-host level\n");
     assertThat(piece).isEqualTo("Header set X y\n");
     assertThat(wrapper)
         .contains("\n<VirtualHost 127.0.0.1:65535>\nServerName apache-mcp-check.invalid\nInclude \"")
         .endsWith("\"\n</VirtualHost>\n");
-    assertThat(service().configtest("Header set X y", "Server")).startsWith("FAILED").contains("server level");
+    assertThat(service().configtest("Header set X y", "Server", "")).startsWith("FAILED").contains("server level");
   }
 
   @Test
   void refusesAPieceThatWouldLoadOrRunSomething() {
     for (final String line : List.of("LoadModule x /tmp/x.so", "loadfile /tmp/x.so", "Include /etc/passwd", "IncludeOptional /etc/*", "PerlRequire /tmp/x.pl")) {
-      assertThatThrownBy(() -> service().configtest("Header set X y\n<IfModule a>\n" + line + "\n</IfModule>", ""))
+      assertThatThrownBy(() -> service().configtest("Header set X y\n<IfModule a>\n" + line + "\n</IfModule>", "", ""))
           .isInstanceOf(IllegalArgumentException.class)
           .hasMessageStartingWith("Line 3: " + line.split(" ")[0] + " is not checked here");
     }
     assertThat(ran).isEmpty();
-    assertThatThrownBy(() -> service().configtest("<Perl>\n</Perl>", "")).hasMessageStartingWith("Line 1: Perl is not");
-    assertThatThrownBy(() -> service().configtest("<a>\n".repeat(20_000) + "LoadFile x", ""))
+    assertThatThrownBy(() -> service().configtest("<Perl>\n</Perl>", "", "")).hasMessageStartingWith("Line 1: Perl is not");
+    assertThatThrownBy(() -> service().configtest("<a>\n".repeat(20_000) + "LoadFile x", "", ""))
         .hasMessageStartingWith("Line 20001: LoadFile is not");
-    assertThatThrownBy(() -> service().configtest("Header set X y", "directory"))
+    assertThatThrownBy(() -> service().configtest("Header set X y", "directory", ""))
         .hasMessage("context is server or vhost, not 'directory'.");
-    assertThatThrownBy(() -> service().configtest("#".repeat(ApacheService.MAX_PROPOSED + 1), ""))
+    assertThatThrownBy(() -> service().configtest("#".repeat(ApacheService.MAX_PROPOSED + 1), "", ""))
         .hasMessage("The proposed configuration is larger than 256 KB.");
     assertThat(ran).isEmpty();
   }
@@ -285,25 +285,25 @@ class ApacheServiceTest {
 
   @Test
   void readsTheErrorLogOfTheServerOrAHost() throws IOException {
-    assertThat(service().errorLog("", "", "", "", 5))
+    assertThat(service().errorLog("", "", "", "", 5, "", false))
         .isEqualTo(root.resolve("logs/error_log") + ", newest last:\n[Wed Dec 23 10:00:01.1 2026] [proxy:error] [pid 2] [client 203.0.113.x] AH00898: bad");
-    assertThat(service(Map.of("APACHE_UNMASKED", "true")).errorLog("", "", " Error ", "", 5)).contains("[client 203.0.113.7:51000]");
-    assertThat(service().errorLog("", "example.test", "", "", 5)).isEqualTo(root.resolve("logs/site_error_log") + ", newest last:\n[t] [core:warn] site");
-    assertThat(service().errorLog("", "plain.example.test", "", "", 5)).startsWith(root.resolve("logs/error_log").toString());
-    assertThat(service().errorLog("", "", "crit", "", 5)).endsWith("newest last:\n(no line passes the filter)");
-    assertThatThrownBy(() -> service().errorLog("", "", "loud", "", 5))
+    assertThat(service(Map.of("APACHE_UNMASKED", "true")).errorLog("", "", " Error ", "", 5, "", false)).contains("[client 203.0.113.7:51000]");
+    assertThat(service().errorLog("", "example.test", "", "", 5, "", false)).isEqualTo(root.resolve("logs/site_error_log") + ", newest last:\n[t] [core:warn] site");
+    assertThat(service().errorLog("", "plain.example.test", "", "", 5, "", false)).startsWith(root.resolve("logs/error_log").toString());
+    assertThat(service().errorLog("", "", "crit", "", 5, "", false)).endsWith("newest last:\n(no line passes the filter)");
+    assertThatThrownBy(() -> service().errorLog("", "", "loud", "", 5, "", false))
         .hasMessage("level is one of emerg, alert, crit, error, warn, notice, info, debug, not 'loud'.");
   }
 
   @Test
   void readsAnAccessLogOrCountsIt() throws IOException {
     final Logs.Filter all = new Logs.Filter("", "", "");
-    assertThat(service().accessLog("", "", all, 5, false))
+    assertThat(service().accessLog("", "", all, 5, false, ""))
         .isEqualTo(root.resolve("logs/access_log") + ", newest last:\n203.0.113.x - [23/Dec/2026:10:00:00 -0500] GET /a?… 200 5");
-    assertThat(service().accessLog("", "www.example.test", all, 5, false)).contains("GET /site 404");
-    assertThat(service().accessLog("", "", new Logs.Filter("500", "", ""), 5, false)).endsWith("(no line passes the filter)");
-    assertThat(service().accessLog("", "", all, 5, true)).startsWith(root.resolve("logs/access_log") + "\n1 requests from");
-    assertThat(service().accessLog(root.resolve("logs/x/../site_access_log").toString(), "", all, 5, false)).contains("GET /site 404");
+    assertThat(service().accessLog("", "www.example.test", all, 5, false, "")).contains("GET /site 404");
+    assertThat(service().accessLog("", "", new Logs.Filter("500", "", ""), 5, false, "")).endsWith("(no line passes the filter)");
+    assertThat(service().accessLog("", "", all, 5, true, "")).startsWith(root.resolve("logs/access_log") + "\n1 requests from");
+    assertThat(service().accessLog(root.resolve("logs/x/../site_access_log").toString(), "", all, 5, false, "")).contains("GET /site 404");
   }
 
   @Test
@@ -311,24 +311,24 @@ class ApacheServiceTest {
     final Path extra = root.resolve("extra.log");
     Files.writeString(extra, "an extra line from 192.0.2.9\n");
     final Logs.Filter all = new Logs.Filter("", "", "");
-    assertThat(service(Map.of("APACHE_LOGS", extra.toString())).accessLog(extra.toString(), "", all, 5, false))
+    assertThat(service(Map.of("APACHE_LOGS", extra.toString())).accessLog(extra.toString(), "", all, 5, false, ""))
         .isEqualTo(extra + ", newest last:\nan extra line from 192.0.2.x");
-    assertThatThrownBy(() -> service().accessLog("/etc/passwd", "", all, 5, false))
+    assertThatThrownBy(() -> service().accessLog("/etc/passwd", "", all, 5, false, ""))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage("/etc/passwd is not a log file the configuration names. apache_logs lists the ones that can be read.");
-    assertThatThrownBy(() -> service().errorLog(extra.toString(), "", "", "", 5)).isInstanceOf(IllegalArgumentException.class);
+    assertThatThrownBy(() -> service().errorLog(extra.toString(), "", "", "", 5, "", false)).isInstanceOf(IllegalArgumentException.class);
   }
 
   @Test
   void aHostsLogIsTheOnlyOneWhenTheServerHasNone() throws IOException {
     final Path other = root.resolve("other.conf");
     Files.writeString(other, "<VirtualHost *:80>\nServerName a\nCustomLog " + root.resolve("logs/site_access_log") + " combined\n</VirtualHost>\n");
-    assertThat(service(Map.of("APACHE_CONFIG", other.toString())).accessLog("", "", new Logs.Filter("", "", ""), 5, false)).contains("GET /site 404");
+    assertThat(service(Map.of("APACHE_CONFIG", other.toString())).accessLog("", "", new Logs.Filter("", "", ""), 5, false, "")).contains("GET /site 404");
   }
 
   @Test
   void reloadingIsOffUnlessSwitchedOn() {
-    assertThatThrownBy(() -> service().reload())
+    assertThatThrownBy(() -> service().reload(false))
         .isInstanceOf(IllegalStateException.class)
         .hasMessage("Reloading is off. Start the server with APACHE_ALLOW_RELOAD=true to allow it.");
     assertThat(ran).isEmpty();
@@ -337,21 +337,21 @@ class ApacheServiceTest {
   @Test
   void reloadsOnlyAfterAPassingCheck() throws IOException {
     final ApacheService service = service(Map.of("APACHE_ALLOW_RELOAD", "true"));
-    assertThat(service.reload()).isEqualTo("RELOADED gracefully: requests in progress finish on the old configuration.");
+    assertThat(service.reload(false)).isEqualTo("RELOADED gracefully: requests in progress finish on the old configuration.");
     assertThat(ran).containsExactly(List.of("httpd", "-t"), List.of("httpd", "-k", "graceful"));
     ran.clear();
     testExit = 1;
     testOutput = "Syntax error\n";
-    assertThat(service.reload()).isEqualTo("NOT RELOADED: the configuration on disk fails its check.\nSyntax error");
+    assertThat(service.reload(false)).isEqualTo("NOT RELOADED: the configuration on disk fails its check.\nSyntax error");
     assertThat(ran).containsExactly(List.of("httpd", "-t"));
   }
 
   @Test
   void reportsAReloadThatFailed() throws IOException {
     final Map<String, String> allowed = Map.of("APACHE_ALLOW_RELOAD", "true", "APACHE_RELOAD_COMMAND", "systemctl fail");
-    assertThat(service(allowed).reload())
+    assertThat(service(allowed).reload(false))
         .isEqualTo("RELOAD FAILED (exit 1); httpd keeps running on the configuration it had.\nreloaded");
-    assertThat(service(Map.of("APACHE_ALLOW_RELOAD", "true", "APACHE_RELOAD_COMMAND", "systemctl reload")).reload())
+    assertThat(service(Map.of("APACHE_ALLOW_RELOAD", "true", "APACHE_RELOAD_COMMAND", "systemctl reload")).reload(false))
         .isEqualTo("RELOADED gracefully: requests in progress finish on the old configuration.\nreloaded");
   }
 }

@@ -2,7 +2,7 @@
   <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
   <!-- Copyright (C) 2026 Brian Lantz -->
   <title id="t">How apache-mcp works</title>
-  <desc id="d">An MCP client on your computer starts apache-mcp on the web server over ssh. apache-mcp runs httpd's own read-only commands, reads the configuration files, fetches mod_status and reads the end of the log files, and answers in text.</desc>
+  <desc id="d">An MCP client on your computer starts apache-mcp on the web server over ssh. apache-mcp runs httpd's own read-only commands, reads the configuration files, fetches mod_status and a probe address, reads the log files, checks the certificates and backends the configuration names, and answers in text.</desc>
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
       <path d="M0 0 L10 5 L0 10 z" fill="#2563eb"/>
@@ -44,32 +44,44 @@
 
   <!-- Sources -->
   <g font-size="12" fill="#2563eb" font-weight="700" text-anchor="middle">
-    <path d="M644 240 C700 240 690 130 772 130" fill="none" stroke="#2563eb" stroke-width="2" marker-end="url(#arrow)"/>
-    <text x="700" y="150">runs</text>
-    <path d="M644 268 C700 268 710 232 772 232" fill="none" stroke="#2563eb" stroke-width="2" marker-end="url(#arrow)"/>
-    <text x="712" y="236">reads</text>
-    <path d="M644 300 C700 300 710 334 772 334" fill="none" stroke="#2563eb" stroke-width="2" marker-end="url(#arrow)"/>
-    <text x="712" y="340">fetches</text>
-    <path d="M644 328 C700 328 690 436 772 436" fill="none" stroke="#2563eb" stroke-width="2" marker-end="url(#arrow)"/>
-    <text x="700" y="426">reads</text>
+    <path d="M644 236 C708 236 708 116 772 116" fill="none" stroke="#2563eb" stroke-width="2" marker-end="url(#arrow)"/>
+    <rect x="677" y="165" width="62" height="22" rx="11" fill="#f3f6fb" stroke="#bfd0f5"/>
+    <text x="708" y="180">runs</text>
+    <path d="M644 260 C708 260 708 194 772 194" fill="none" stroke="#2563eb" stroke-width="2" marker-end="url(#arrow)"/>
+    <rect x="677" y="216" width="62" height="22" rx="11" fill="#f3f6fb" stroke="#bfd0f5"/>
+    <text x="708" y="231">reads</text>
+    <path d="M644 284 C708 284 708 272 772 272" fill="none" stroke="#2563eb" stroke-width="2" marker-end="url(#arrow)"/>
+    <rect x="677" y="267" width="62" height="22" rx="11" fill="#f3f6fb" stroke="#bfd0f5"/>
+    <text x="708" y="282">fetches</text>
+    <path d="M644 308 C708 308 708 350 772 350" fill="none" stroke="#2563eb" stroke-width="2" marker-end="url(#arrow)"/>
+    <rect x="677" y="318" width="62" height="22" rx="11" fill="#f3f6fb" stroke="#bfd0f5"/>
+    <text x="708" y="333">reads</text>
+    <path d="M644 332 C708 332 708 428 772 428" fill="none" stroke="#2563eb" stroke-width="2" marker-end="url(#arrow)"/>
+    <rect x="677" y="369" width="62" height="22" rx="11" fill="#f3f6fb" stroke="#bfd0f5"/>
+    <text x="708" y="384">checks</text>
   </g>
 
   <g>
-    <rect x="776" y="92" width="276" height="76" rx="10" fill="#ffffff" stroke="#cbd5e1"/>
-    <text x="796" y="122" font-size="15" font-weight="700" fill="#0f172a">httpd's own commands</text>
-    <text x="796" y="144" font-size="13" fill="#475569" font-family="ui-monospace, Menlo, Consolas, monospace">httpd -V  -S  -M  -t</text>
+    <rect x="776" y="84" width="276" height="64" rx="10" fill="#ffffff" stroke="#cbd5e1"/>
+    <text x="796" y="111" font-size="15" font-weight="700" fill="#0f172a">httpd's own commands</text>
+    <text x="796" y="132" font-size="13" fill="#475569"><tspan font-family="ui-monospace, Menlo, Consolas, monospace">httpd -V  -S  -M  -t</tspan></text>
 
-    <rect x="776" y="194" width="276" height="76" rx="10" fill="#ffffff" stroke="#cbd5e1"/>
-    <text x="796" y="224" font-size="15" font-weight="700" fill="#0f172a">Configuration files</text>
-    <text x="796" y="246" font-size="13" fill="#475569">httpd.conf and every Include</text>
+    <rect x="776" y="162" width="276" height="64" rx="10" fill="#ffffff" stroke="#cbd5e1"/>
+    <text x="796" y="189" font-size="15" font-weight="700" fill="#0f172a">Configuration files</text>
+    <text x="796" y="210" font-size="13" fill="#475569">httpd.conf and every Include</text>
 
-    <rect x="776" y="296" width="276" height="76" rx="10" fill="#ffffff" stroke="#cbd5e1"/>
-    <text x="796" y="326" font-size="15" font-weight="700" fill="#0f172a">mod_status</text>
-    <text x="796" y="348" font-size="13" fill="#475569">server-status?auto, on loopback</text>
+    <rect x="776" y="240" width="276" height="64" rx="10" fill="#ffffff" stroke="#cbd5e1"/>
+    <text x="796" y="267" font-size="15" font-weight="700" fill="#0f172a">mod_status and the site</text>
+    <text x="796" y="288" font-size="13" fill="#475569">server-status?auto, a probe address</text>
 
-    <rect x="776" y="398" width="276" height="76" rx="10" fill="#ffffff" stroke="#cbd5e1"/>
-    <text x="796" y="428" font-size="15" font-weight="700" fill="#0f172a">Log files</text>
-    <text x="796" y="450" font-size="13" fill="#475569">the end of the error and access logs</text>
+    <rect x="776" y="318" width="276" height="64" rx="10" fill="#ffffff" stroke="#cbd5e1"/>
+    <text x="796" y="345" font-size="15" font-weight="700" fill="#0f172a">Log files</text>
+    <text x="796" y="366" font-size="13" fill="#475569">the end of each log, rotated copies</text>
+
+    <rect x="776" y="396" width="276" height="64" rx="10" fill="#ffffff" stroke="#cbd5e1"/>
+    <text x="796" y="423" font-size="15" font-weight="700" fill="#0f172a">What the configuration names</text>
+    <text x="796" y="444" font-size="13" fill="#475569">certificate files, backends' ports</text>
+
   </g>
 
   <!-- Reload, off by default -->
