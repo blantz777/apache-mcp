@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Brian Lantz
+plugins {
+    id 'java'
+    id 'application'
+    id 'jacoco'
+    id 'com.gradleup.shadow' version '9.6.1'
+}
+
+group = 'net.blantz'
+version = providers.gradleProperty('releaseVersion').getOrElse('0.1.0-SNAPSHOT')
+
+repositories {
+    mavenCentral()
+}
+
+java {
+    toolchain { languageVersion = JavaLanguageVersion.of(27) }
+}
+
+// The server runs on the web server's own host, which may have only an older Java: Java 17 bytecode.
+tasks.withType(JavaCompile).configureEach {
+    options.release = 17
+    options.encoding = 'UTF-8'
+    options.compilerArgs << '-Xlint:all' << '-Xlint:-processing'
+}
+
+dependencies {
+    implementation 'io.modelcontextprotocol.sdk:mcp:2.2.1'
+    runtimeOnly 'org.slf4j:slf4j-simple:2.0.17'
+
+    testImplementation platform('org.junit:junit-bom:5.13.4')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testImplementation 'org.assertj:assertj-core:3.27.3'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+application {
+    mainClass = 'net.blantz.apachemcp.Main'
+}
+
+// The one file to copy to the web server: java -jar apache-mcp-<version>.jar.
+tasks.named('shadowJar') {
+    archiveClassifier = ''
+    mergeServiceFiles()
+    from(rootDir) {
+        include 'LICENSE'
+        into 'META-INF/apache-mcp'
+    }
+    manifest { attributes 'Main-Class': application.mainClass.get(), 'Implementation-Version': project.version }
+}
+tasks.named('jar') {
+    archiveClassifier = 'thin'
+    manifest { attributes 'Implementation-Version': project.version }
+}
+
+test {
+    useJUnitPlatform()
+    finalizedBy jacocoTestReport
+}
+
+jacocoTestReport {
+    dependsOn test
+    reports { xml.required = true }
+}
+
+// The cluster's gate: 95% of lines and of branches.
+jacocoTestCoverageVerification {
+    dependsOn test
+    violationRules {
+        rule {
+            limit { counter = 'LINE';   value = 'COVEREDRATIO'; minimum = 0.95 }
+            limit { counter = 'BRANCH'; value = 'COVEREDRATIO'; minimum = 0.95 }
+        }
+    }
+}
+check.dependsOn jacocoTestCoverageVerification
