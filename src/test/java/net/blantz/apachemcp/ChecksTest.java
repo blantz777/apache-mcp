@@ -83,9 +83,9 @@ class ChecksTest {
             SSLCertificateFile "%1$s/good.pem"
             SSLCertificateFile "%1$s/good.pem"
             SSLCertificateKeyFile "%1$s/good.key"
-            ProxyPass /music/ http://10.0.1.252:8085/
-            ProxyPassReverse /music/ http://10.0.1.252:8085/
-            ProxyPass /posters/ http://user:pw@10.0.1.252:8085/x
+            ProxyPass /music/ http://192.0.2.10:8085/
+            ProxyPassReverse /music/ http://192.0.2.10:8085/
+            ProxyPass /posters/ http://user:pw@192.0.2.10:8085/x
             ProxyPass /plain http://backend.test/
             ProxyPass /tls https://backend.test
             ProxyPass /six "ws://[::1]:9000/"
@@ -98,7 +98,7 @@ class ChecksTest {
                 BalancerMember http://10.0.1.2:8000
             </Proxy>
             <Location /spock/>
-                ProxyPass http://10.0.1.252:8083/
+                ProxyPass http://192.0.2.10:8083/
             </Location>
             <Location ~ "^/re/">
                 Require all denied
@@ -215,8 +215,8 @@ class ChecksTest {
     final Path conf = root.resolve("conf/httpd.conf");
     assertThat(Checks.backends(service().config(), "")).extracting(Checks.Backend::address)
         .containsExactly(
-            "10.0.1.252:8085", "backend.test:80", "backend.test:443", "::1:9000", "tomcat.test:8009",
-            "10.0.1.1:8000", "10.0.1.2:8000", "10.0.1.252:8083", "10.0.1.9:1");
+            "192.0.2.10:8085", "backend.test:80", "backend.test:443", "::1:9000", "tomcat.test:8009",
+            "10.0.1.1:8000", "10.0.1.2:8000", "192.0.2.10:8083", "10.0.1.9:1");
     assertThat(Checks.backends(service().config(), "").get(0).users())
         .containsExactly("www.example.test " + conf + ":10", "www.example.test " + conf + ":12");
     assertThat(Checks.backends(service().config(), "old.example.test")).extracting(Checks.Backend::address).containsExactly("10.0.1.9:1");
@@ -237,7 +237,7 @@ class ChecksTest {
     final Path conf = root.resolve("conf/httpd.conf");
     final String said = service().backends("");
     assertThat(said)
-        .startsWith("answers    10.0.1.252:8085  used by www.example.test " + conf + ":10, www.example.test " + conf + ":12\n")
+        .startsWith("answers    192.0.2.10:8085  used by www.example.test " + conf + ":10, www.example.test " + conf + ":12\n")
         .contains("NO ANSWER  10.0.1.9:1  used by old.example.test " + conf + ":35\n")
         .endsWith("\n\nA backend that answers accepts connections on its port; whether it serves the right thing is not checked.");
     assertThat(dialled).hasSize(9).contains("::1:9000", "tomcat.test:8009");
@@ -366,8 +366,8 @@ class ChecksTest {
     assertThat(service().configtest(proposed, "vhost", "www.example.test"))
         .contains(
             "\n\nPaths the configuration already has for www.example.test (if the piece is not installed yet, these would be set twice or overlap; the later or more specific one wins):\n"
-                + "  line 1, /music: the same path as ProxyPass /music/ http://10.0.1.252:8085/ at " + conf + ":10 (www.example.test)\n"
-                + "  line 4, /posters/new/: under ProxyPass /posters/ http://***@10.0.1.252:8085/x at " + conf + ":12 (www.example.test)\n"
+                + "  line 1, /music: the same path as ProxyPass /music/ http://192.0.2.10:8085/ at " + conf + ":10 (www.example.test)\n"
+                + "  line 4, /posters/new/: under ProxyPass /posters/ http://***@192.0.2.10:8085/x at " + conf + ":12 (www.example.test)\n"
                 + "  line 5, /: over ProxyPass /status/ unix:/run/app.sock|http://localhost/ at " + conf + ":4 (server level)\n")
         .contains("  line 5, /: over <Location /spock/> at " + conf + ":24 (www.example.test)\n")
         .contains("  line 10, /icons/small: under Alias /icons /usr/share/icons at " + conf + ":30 (www.example.test)\n\nThis checks")

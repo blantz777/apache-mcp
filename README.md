@@ -282,7 +282,7 @@ at the file that holds them, and ask whether they will load:
 >
 > ```apache
 > <Location "/demo/music/">
->     ProxyPass "http://10.0.1.252:8085/"
+>     ProxyPass "http://192.0.2.10:8085/"
 >     RequestHeader set X-Demo "1"
 > </Location>
 > ```
