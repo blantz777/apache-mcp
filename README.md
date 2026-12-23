@@ -11,6 +11,20 @@ It exists because the one server found for httpd
 checks only the configuration on disk, gives no structured view of what applies to a host and
 path, and has no log filters.
 
+## How it works
+
+![An MCP client on your computer starts apache-mcp on the web server over ssh; apache-mcp runs httpd's read-only commands, reads the configuration files, fetches mod_status and reads the end of the log files](docs/how-it-works.svg)
+
+1. Your MCP client (Claude Code, Claude Desktop or another) starts the jar on the web server
+   through ssh and talks to it over that connection. No port is opened on the web server, and the
+   program ends when the connection closes.
+2. The program lists its tools. When the assistant calls one, the program does the work on the
+   web server and answers in plain text.
+3. The answers come from four places: httpd's own read-only commands, the configuration files
+   (read into a tree, includes followed, every line with its file and number), mod_status' page
+   on loopback, and the end of the log files.
+4. Before anything is returned, visitors' addresses are masked and passwords are starred.
+
 ## Tools
 
 | Tool | What it answers |
@@ -57,35 +71,229 @@ path, and has no log filters.
 | `APACHE_ALLOW_RELOAD` | `false` | List and allow `apache_reload` |
 | `APACHE_RELOAD_COMMAND` | `<APACHE_BIN> -k graceful` | The reload command, e.g. `sudo systemctl reload httpd` |
 
-## Running it
+## Installing
 
-It needs Java 17 or later on the web server and nothing else:
+These steps are for Rocky Linux, RHEL and Fedora, with the differences for Debian and Ubuntu
+noted. They were written from how the program works and tried on macOS' httpd 2.4.67 only: on
+your own server, check each step's result before the next. `www.example.org` is the web server,
+`apachemcp` the account the program runs as.
+
+### 1. Build the jar (on your own computer)
 
 ```bash
-java -jar apache-mcp-0.1.0-SNAPSHOT.jar
+./gradlew shadowJar
 ```
 
-From another machine, start it over ssh, so no port is opened on the web server. In Claude Code:
+The result is `build/libs/apache-mcp-<version>.jar`, with everything it needs inside.
+
+### 2. Java on the web server
+
+Any Java 17 or later, without a desktop:
 
 ```bash
-claude mcp add apache -- ssh web@www.example.org java -jar /opt/apache-mcp/apache-mcp.jar
+sudo dnf install java-17-openjdk-headless
 ```
 
-### The rights it needs
+On Debian and Ubuntu: `sudo apt install openjdk-17-jre-headless`.
 
-Run it as a user of its own, not root. That user must be able to:
+### 3. An account of its own, and the jar
 
-- run `httpd -t`, `-S`, `-M`, `-V` (any user can);
-- read the configuration files, and, for `apache_configtest`, whatever httpd checks while
-  parsing: on a TLS site that includes seeing that the certificate files exist. Where they are
-  private (`/etc/letsencrypt/live` is root's), the check fails with "file does not exist" and
-  the answer says so; give the user read access to that folder or accept a failing check;
-- read the log files (on Rocky and RHEL `/var/log/httpd` is root's: add the user to a group that
-  may read it, or `setfacl -m u:<user>:rx /var/log/httpd` and the files);
-- reach `APACHE_STATUS_URL`: mod_status loaded and
-  `<Location /server-status> SetHandler server-status; Require local </Location>`.
+```bash
+sudo useradd --system --create-home --shell /bin/bash apachemcp
+```
 
-`apache_logs` shows which logs the user cannot read.
+```bash
+sudo install -d -o root -g root -m 755 /opt/apache-mcp
+```
+
+Copy the jar from your computer and put it in place (root owns it, so the account that runs it
+cannot change it):
+
+```bash
+scp build/libs/apache-mcp-0.1.0-SNAPSHOT.jar www.example.org:/tmp/apache-mcp.jar
+```
+
+```bash
+sudo install -o root -g root -m 644 /tmp/apache-mcp.jar /opt/apache-mcp/apache-mcp.jar
+```
+
+### 4. What the account may read
+
+`apache_logs` and `apache_configtest` tell you afterwards what is still out of reach, so you can
+start with the logs and add the rest only if you need it.
+
+- **Logs.** On Rocky and RHEL `/var/log/httpd` belongs to root. Let the account read the folder,
+  the files in it, and the files logrotate makes later:
+
+  ```bash
+  sudo setfacl -m u:apachemcp:rx /var/log/httpd
+  ```
+
+  ```bash
+  sudo setfacl -m u:apachemcp:r /var/log/httpd/*
+  ```
+
+  ```bash
+  sudo setfacl -d -m u:apachemcp:r /var/log/httpd
+  ```
+
+  On Debian and Ubuntu, `sudo usermod -aG adm apachemcp` does the same for `/var/log/apache2`.
+- **Configuration.** `/etc/httpd` (or `/etc/apache2`) is readable by everyone as installed. A
+  file you made private, such as one holding a password, shows up under "Not read" in
+  `apache_config_files`.
+- **Certificates.** `httpd -t` looks whether each certificate and key file is there. Where the
+  folder is root's (`/etc/letsencrypt/live` and `archive`), the syntax check fails with "does
+  not exist or is empty" although the site is fine. Letting the account pass through the two
+  folders, without reading the keys, should be enough:
+
+  ```bash
+  sudo setfacl -m u:apachemcp:x /etc/letsencrypt/live /etc/letsencrypt/archive
+  ```
+
+  If the check still fails on a key file, the choice is yours: give the account read access to
+  the keys, or live with `apache_configtest` failing on that line and read the rest of its answer.
+
+### 5. mod_status, for `apache_status`
+
+Skip this if you don't want live figures. Put this in a file of its own, for example
+`/etc/httpd/conf.d/server-status.conf`, check it and reload:
+
+```apache
+<Location "/server-status">
+    SetHandler server-status
+    Require local
+</Location>
+```
+
+```bash
+sudo apachectl configtest
+```
+
+```bash
+sudo systemctl reload httpd
+```
+
+If the site redirects everything to https or has several virtual hosts, the page may live at
+another address: set `APACHE_STATUS_URL` to it (step 6).
+
+### 6. An ssh key that can only start the program
+
+On your own computer, make a key for this purpose alone:
+
+```bash
+ssh-keygen -t ed25519 -f ~/.ssh/apache-mcp -C apache-mcp
+```
+
+On the web server, put its public half into `/home/apachemcp/.ssh/authorized_keys` (folder mode
+700, file mode 600, both owned by `apachemcp`) as one line that begins with what the key may do:
+
+```text
+command="/usr/bin/java -jar /opt/apache-mcp/apache-mcp.jar",no-pty,no-port-forwarding,no-agent-forwarding,no-X11-forwarding ssh-ed25519 AAAA... apache-mcp
+```
+
+Whoever holds that key gets the program and nothing else: no shell, no file copy, no tunnel.
+Settings go in front of `java` in the same line, for example
+`command="env APACHE_STATUS_URL=http://127.0.0.1:8080/server-status?auto /usr/bin/java -jar ..."`.
+
+### 7. Try it by hand
+
+From your computer, this should print one line of JSON that names `apache-mcp` and its version:
+
+```bash
+echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"try","version":"0"}}}' | ssh -i ~/.ssh/apache-mcp apachemcp@www.example.org
+```
+
+### 8. Tell your MCP client
+
+Claude Code:
+
+```bash
+claude mcp add apache -- ssh -i ~/.ssh/apache-mcp apachemcp@www.example.org
+```
+
+Claude Desktop and other clients that take a JSON entry:
+
+```json
+{
+  "mcpServers": {
+    "apache": {
+      "command": "ssh",
+      "args": ["-i", "/Users/you/.ssh/apache-mcp", "apachemcp@www.example.org"]
+    }
+  }
+}
+```
+
+The first connection must not stop to ask about the host's key: connect once by hand (step 7)
+and accept it.
+
+### Updating and removing
+
+A new version is a new jar copied over the old one (step 3); the next connection uses it. To
+remove everything: delete the client's entry, then on the server `sudo userdel -r apachemcp`,
+`sudo rm -r /opt/apache-mcp`, and take the account's entries off the folders with
+`sudo setfacl -x u:apachemcp <folder>`.
+
+### On the web server itself
+
+With the client on the same machine as httpd, there is no ssh: the client's command is
+`java -jar /opt/apache-mcp/apache-mcp.jar`, run as a user with the rights of step 4.
+
+## Using it
+
+You don't call the tools yourself: you ask, and the assistant picks them. What follows shows
+what to ask and what happens.
+
+### Looking around
+
+| You ask | The assistant calls | You get |
+|---|---|---|
+| "Which sites does this server host?" | `apache_vhosts` | Each virtual host with its names, address, file and line, and what it serves |
+| "Is mod_qos loaded?" | `apache_modules` with `filter: qos` | The matching modules, or that none is loaded |
+| "What happens to a request for www.example.org/music/song.mp3?" | `apache_directives` with `host` and `path` | The proxy, access, header and rewrite lines that apply, each with file and line |
+| "Who may reach /spock/?" | `apache_directives` with `kind: auth` | Only the access rules for that path |
+| "How busy is the server?" | `apache_status` | Requests per second, busy and idle workers, what the workers are doing |
+
+### Checking a change before it goes in
+
+This is what the server was built for. Paste the lines you mean to add, or point the assistant
+at the file that holds them, and ask whether they will load:
+
+> Check this against the live configuration, as it would sit inside the site's virtual host:
+>
+> ```apache
+> <Location "/demo/music/">
+>     ProxyPass "http://10.0.1.252:8085/"
+>     RequestHeader set X-Demo "1"
+> </Location>
+> ```
+
+The assistant calls `apache_configtest` with `proposed` and `context: vhost` and reports
+`PASSED`, or `FAILED` with httpd's own message and the line of your text it is about. Then:
+
+1. Ask what already applies to the path ("what applies to /demo/music/ on www.example.org?"), to
+   see what your lines will sit beside.
+2. Install the lines yourself. The server never writes a configuration file.
+3. Ask for a check of the configuration on disk (`apache_configtest` without `proposed`).
+4. Reload httpd yourself, or let the assistant do it if you switched `apache_reload` on.
+
+### Finding out what went wrong
+
+| You ask | The assistant calls | You get |
+|---|---|---|
+| "Any errors in the last while?" | `apache_error_log` with `level: error` | The newest lines at that level or graver |
+| "Why is /music/ answering 502?" | `apache_access_log` with `status: 5xx`, `path: /music/`, then `apache_error_log` with `contains: proxy` | The failing requests and the proxy's own complaints |
+| "What is being asked for most on www.example.org?" | `apache_access_log` with `host` and `summary: true` | Counts by status, the ten busiest paths and visitors |
+| "Which logs can you read?" | `apache_logs` | Every log the configuration names, with its site, and which ones the account cannot read |
+
+Log answers hold at most 500 lines from the last 4 MB of a file, with visitors' addresses
+masked, as described under "What it will not do".
+
+### The rights it needs, in short
+
+Run it as a user of its own, not root. That user must be able to run `httpd -t`, `-S`, `-M` and
+`-V` (any user can), read the configuration and the log files, see that the certificate files
+exist, and reach `APACHE_STATUS_URL`. "Installing", step 4, has the commands.
 
 ## What the proposed-text check proves
 
