@@ -35,16 +35,32 @@ public final class Main {
 
   private Main() {}
 
+  private static final String USAGE =
+      """
+      apache-mcp: an MCP server for the Apache HTTP Server, over stdin and stdout.
+
+        java -jar apache-mcp.jar            serve (what an MCP client starts)
+        java -jar apache-mcp.jar doctor     check that this host and this user are set up for it
+        java -jar apache-mcp.jar version    print the version
+
+      Settings are environment variables (APACHE_BIN, APACHE_CONFIG, APACHE_STATUS_URL,
+      APACHE_PROBE_URL, APACHE_LOGS, APACHE_UNMASKED, APACHE_ALLOW_RELOAD, APACHE_RELOAD_COMMAND);
+      the README describes them.""";
+
   /**
-   * Starts the server and serves until stdin closes.
+   * Serves, or with a command does that and ends.
    *
-   * @param args unused
+   * @param args none to serve; {@code doctor}, {@code version} or {@code help}
    */
   public static void main(final String[] args) {
-    final McpJsonMapper json = McpJsonDefaults.getMapper();
     final Settings settings = Settings.from(System.getenv());
     final ApacheService service =
         new ApacheService(settings, new Exec(Duration.ofSeconds(30)), new Network(), java.time.Clock.systemDefaultZone());
+    final int code = command(args, service, System.out);
+    if (code >= 0) {
+      System.exit(code);
+    }
+    final McpJsonMapper json = McpJsonDefaults.getMapper();
     final McpSyncServer server =
         McpServer.sync(new StdioServerTransportProvider(json))
             .serverInfo("apache-mcp", VERSION)
@@ -53,6 +69,32 @@ public final class Main {
             .tools(tools(service, json, !settings.reload().isEmpty()))
             .build();
     Runtime.getRuntime().addShutdownHook(new Thread(server::close));
+  }
+
+  /**
+   * Runs a command given on the command line.
+   *
+   * @return the exit code, or -1 when there is no command and the server should serve
+   */
+  static int command(final String[] args, final ApacheService service, final java.io.PrintStream out) {
+    if (args.length == 0) {
+      return -1;
+    }
+    switch (args[0]) {
+      case "doctor":
+        final Doctor.Report report = service.doctor();
+        out.println(report.text());
+        return report.usable() ? 0 : 1;
+      case "version", "--version":
+        out.println("apache-mcp " + VERSION);
+        return 0;
+      case "help", "--help", "-h":
+        out.println(USAGE);
+        return 0;
+      default:
+        out.println("Unknown command '" + args[0] + "'.\n\n" + USAGE);
+        return 2;
+    }
   }
 
   /** How a tool turns its arguments into text. */
@@ -178,6 +220,13 @@ public final class Main {
                 + " backends that do not answer and errors in the last hour. What needs"
                 + " attention comes first.",
             NONE, a -> service.diagnose()));
+    tools.add(
+        tool(json, true, "apache_doctor",
+            "Whether this server is set up to do its job on this host: can it run httpd, read"
+                + " the configuration, the logs and the certificates, reach the status page."
+                + " For each thing it cannot do, the command that puts it right. Use it when a"
+                + " tool fails or says a file cannot be read.",
+            NONE, a -> service.doctor().text()));
     if (reload) {
       tools.add(
           tool(json, false, "apache_reload",

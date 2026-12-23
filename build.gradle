@@ -5,6 +5,7 @@ plugins {
     id 'application'
     id 'jacoco'
     id 'com.gradleup.shadow' version '9.6.1'
+    id 'com.netflix.nebula.ospackage-base' version '12.3.0'
 }
 
 group = 'net.blantz'
@@ -52,6 +53,73 @@ tasks.named('shadowJar') {
 tasks.named('jar') {
     archiveClassifier = 'thin'
     manifest { attributes 'Implementation-Version': project.version }
+}
+
+// Packages for the web server itself: the jar, a launcher (/usr/bin/apache-mcp), a settings file,
+// and scripts that make an account of its own and let it read httpd's logs. Built in pure Java, so
+// they come out the same on any machine: ./gradlew packages
+ospackage {
+    packageName = 'apache-mcp'
+    // RPM takes no dash in a version: 0.1.0-SNAPSHOT becomes 0.1.0~SNAPSHOT, which also sorts
+    // before 0.1.0 in both formats.
+    version = project.version.toString().replace('-', '~')
+    release = '1'
+    arch = NOARCH
+    os = LINUX
+    summary = 'MCP server for the Apache HTTP Server'
+    packageDescription = 'Lets an assistant read httpd\'s configuration, live status and logs, and check a ' +
+            'configuration change before it is installed. Read-only unless the reload tool is switched on. ' +
+            'Serves MCP on stdin and stdout, usually started over ssh.'
+    url = 'https://github.com/blantz777/apache-mcp'
+    license = 'GPL-3.0-or-later'
+    vendor = 'Brian Lantz'
+    maintainer = 'Brian Lantz'
+    user = 'root'
+    permissionGroup = 'root'
+
+    from(tasks.named('shadowJar')) {
+        into '/usr/share/apache-mcp'
+        rename { 'apache-mcp.jar' }
+        fileMode = 0644
+    }
+    from('LICENSE') {
+        into '/usr/share/doc/apache-mcp'
+        fileMode = 0644
+    }
+    from('packaging/apache-mcp') {
+        into '/usr/bin'
+        fileMode = 0755
+    }
+    from('packaging/apache-mcp.conf') {
+        into '/etc/apache-mcp'
+        fileMode = 0644
+        fileType = CONFIG | NOREPLACE
+    }
+    postInstall file('packaging/postinst.sh')
+    postUninstall file('packaging/postrm.sh')
+}
+
+// Rocky, RHEL and Fedora: any Java from 17 provides java-headless; useradd is in shadow-utils.
+tasks.register('rpm', com.netflix.gradle.plugins.rpm.Rpm) {
+    requires('java-headless', '1:17', GREATER | EQUAL)
+    requires('acl')
+    requires('shadow-utils')
+}
+
+// Debian and Ubuntu: every JRE from 17 on provides java17-runtime-headless.
+tasks.register('deb', com.netflix.gradle.plugins.deb.Deb) {
+    // Debian's name for "any architecture", and its way of keeping an edited settings file.
+    arch = 'all'
+    configurationFile('/etc/apache-mcp/apache-mcp.conf')
+    requires('java17-runtime-headless')
+    requires('acl')
+    requires('passwd')
+}
+
+tasks.register('packages') {
+    group = 'distribution'
+    description = 'The jar, an RPM and a DEB, in build/libs and build/distributions.'
+    dependsOn 'shadowJar', 'rpm', 'deb'
 }
 
 test {

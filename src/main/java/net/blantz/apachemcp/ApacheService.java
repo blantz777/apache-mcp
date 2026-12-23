@@ -483,6 +483,11 @@ final class ApacheService {
     return out.toString();
   }
 
+  /** The setup check, as the user this program runs as. */
+  Doctor.Report doctor() {
+    return Doctor.check(settings, this, System.getProperty("user.name"), Runtime.version().toString(), Main.VERSION);
+  }
+
   /** One check that must not stop the others. */
   @FunctionalInterface
   private interface Check {

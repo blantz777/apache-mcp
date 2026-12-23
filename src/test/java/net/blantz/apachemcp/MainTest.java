@@ -49,7 +49,7 @@ class MainTest {
         .containsExactly(
             "apache_info", "apache_vhosts", "apache_modules", "apache_config_files", "apache_directives",
             "apache_configtest", "apache_status", "apache_logs", "apache_error_log", "apache_access_log",
-            "apache_certificates", "apache_backends", "apache_probe", "apache_diagnose");
+            "apache_certificates", "apache_backends", "apache_probe", "apache_diagnose", "apache_doctor");
     assertThat(readOnly).allSatisfy(t -> {
       assertThat(t.tool().annotations().readOnlyHint()).isTrue();
       assertThat(t.tool().annotations().destructiveHint()).isFalse();
@@ -57,10 +57,10 @@ class MainTest {
       assertThat(t.tool().inputSchema().get("type")).isEqualTo("object");
     });
     final List<SyncToolSpecification> all = Main.tools(service(), McpJsonDefaults.getMapper(), true);
-    assertThat(all).hasSize(15);
-    assertThat(all.get(14).tool().name()).isEqualTo("apache_reload");
-    assertThat(all.get(14).tool().annotations().readOnlyHint()).isFalse();
-    assertThat(all.get(14).tool().annotations().idempotentHint()).isFalse();
+    assertThat(all).hasSize(16);
+    assertThat(all.get(15).tool().name()).isEqualTo("apache_reload");
+    assertThat(all.get(15).tool().annotations().readOnlyHint()).isFalse();
+    assertThat(all.get(15).tool().annotations().idempotentHint()).isFalse();
   }
 
   @Test
@@ -86,6 +86,7 @@ class MainTest {
     assertThat(call(tools, "apache_probe", Map.of())).startsWith("ERROR No probe address is set");
     assertThat(call(tools, "apache_diagnose", Map.of())).startsWith("1 thing(s) need attention:\n  Configuration not fully read: Cannot read /etc/httpd/conf/httpd.conf");
     assertThat(call(tools, "apache_configtest", Map.of("proposed", "Alias /a /b", "host", "a.test"))).contains("already in the configuration for a.test.");
+    assertThat(call(tools, "apache_doctor", Map.of())).startsWith("apache-mcp dev setup check, running as ");
     assertThat(call(tools, "apache_reload", Map.of("dry_run", true))).startsWith("DRY RUN: nothing was reloaded.");
     ran.clear();
     assertThat(call(tools, "apache_reload", Map.of())).startsWith("RELOADED gracefully");

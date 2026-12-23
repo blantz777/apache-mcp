@@ -11,6 +11,50 @@ It exists because the one server found for httpd
 checks only the configuration on disk, gives no structured view of what applies to a host and
 path, and has no log filters.
 
+## Quick start
+
+Two steps, if your own account on the web server can read httpd's configuration and logs. Java 17
+or later must be on the server (`java -version`).
+
+1. Put the jar from the [releases page](https://github.com/blantz777/apache-mcp/releases) on the
+   web server, in your home folder:
+
+   ```bash
+   scp apache-mcp.jar you@www.example.org:
+   ```
+
+2. Tell your MCP client to start it over ssh. In Claude Code:
+
+   ```bash
+   claude mcp add apache -- ssh you@www.example.org java -jar apache-mcp.jar
+   ```
+
+Then ask "is the Apache server set up right for you?". The assistant runs the setup check and
+tells you what, if anything, is out of its reach and the command that opens it. You can run the
+same check yourself on the server:
+
+```bash
+java -jar apache-mcp.jar doctor
+```
+
+It prints something like this:
+
+```text
+ok        Java 17.0.13
+ok        Server version: Apache/2.4.62 (Rocky Linux), asked through /usr/sbin/httpd
+ok        Configuration read: 14 file(s), 3 virtual host(s), from /etc/httpd/conf/httpd.conf
+FIX       Logs in /var/log/httpd cannot be read by you
+              sudo setfacl -m u:you:rx /var/log/httpd
+              ...
+optional  No status page at http://127.0.0.1/server-status?auto, so apache_status has no figures.
+
+Usable, with 1 thing(s) to fix for the tools that need them.
+```
+
+Everything under [Installing](#installing) is for a setup you keep: a package that does the
+steps for you, or the same by hand with an account of its own and an ssh key that can only start
+the program.
+
 ## How it works
 
 ![An MCP client on your computer starts apache-mcp on the web server over ssh; apache-mcp runs httpd's read-only commands, reads the configuration files, fetches mod_status and a probe address, reads the log files and checks the certificates and backends the configuration names](docs/how-it-works.svg)
@@ -44,6 +88,7 @@ path, and has no log filters.
 | `apache_backends` | Whether each server httpd passes requests on to (`ProxyPass`, `BalancerMember`) accepts a connection, and which sites and lines use it |
 | `apache_probe` | Fetches the site's own address (`APACHE_PROBE_URL`) and says what it answered |
 | `apache_diagnose` | All of it in one call: configuration check, files and virtual hosts, workers, probe, certificates near expiry, backends that don't answer, errors in the last hour; what needs attention comes first |
+| `apache_doctor` | The setup check: whether the server can run httpd and read the configuration, logs and certificates as the user it runs as, with the command that fixes each thing it cannot |
 | `apache_reload` | Only with `APACHE_ALLOW_RELOAD=true`: a graceful reload after `httpd -t` passes, with the site fetched before and after when a probe address is set; `dry_run` does everything but the reload |
 
 ## What it will not do
@@ -83,12 +128,58 @@ path, and has no log filters.
 
 ## Installing
 
-These steps are for Rocky Linux, RHEL and Fedora, with the differences for Debian and Ubuntu
-noted. They were written from how the program works and tried on macOS' httpd 2.4.67 only: on
-your own server, check each step's result before the next. `www.example.org` is the web server,
-`apachemcp` the account the program runs as.
+Two ways to a setup you keep: a package, or the same steps by hand. Neither was tried on a real
+Rocky or Debian server yet (the program itself was tried on macOS' httpd 2.4.67, and the
+packages were built and their contents read, not installed): on your own server, check each
+step's result before the next. `www.example.org` is the web server, `apachemcp` the account the
+program runs as.
 
-### 1. Build the jar (on your own computer)
+### With a package
+
+The releases page has an RPM (Rocky Linux, RHEL, Fedora) and a DEB (Debian, Ubuntu). Copy the
+one for your server to it and install it there:
+
+```bash
+sudo dnf install ./apache-mcp-0.1.0-1.noarch.rpm
+```
+
+```bash
+sudo apt install ./apache-mcp_0.1.0-1_all.deb
+```
+
+What that does, and nothing more:
+
+- installs Java 17 or later if none is there, and `setfacl`;
+- puts the jar in `/usr/share/apache-mcp`, a launcher at `/usr/bin/apache-mcp` and the settings
+  file `/etc/apache-mcp/apache-mcp.conf` (yours to edit; an upgrade keeps it);
+- creates the account `apachemcp` (home `/var/lib/apache-mcp`) and lets it read `/var/log/httpd`
+  or `/var/log/apache2`, including the files logrotate makes later.
+
+It starts no service and opens no port. Removing the package takes the log access away again and
+leaves the account. Then:
+
+1. Check the setup, and do what it says:
+
+   ```bash
+   sudo -u apachemcp apache-mcp doctor
+   ```
+
+2. Give the account an ssh key that can only start the program: step 6 below, with
+   `/var/lib/apache-mcp/.ssh/authorized_keys` as the file and `command="/usr/bin/apache-mcp"` as
+   the command.
+3. Tell your MCP client: step 8 below.
+
+Settings go in `/etc/apache-mcp/apache-mcp.conf`, one `NAME=value` per line.
+
+### By hand
+
+The same in eight steps, for Rocky Linux, RHEL and Fedora, with the differences for Debian and
+Ubuntu noted. After step 3, `java -jar /opt/apache-mcp/apache-mcp.jar doctor` as the new account
+tells you which of the rights in step 4 are still missing.
+
+#### 1. Get the jar (on your own computer)
+
+Download it from the releases page, or build it:
 
 ```bash
 ./gradlew shadowJar
@@ -96,7 +187,7 @@ your own server, check each step's result before the next. `www.example.org` is 
 
 The result is `build/libs/apache-mcp-<version>.jar`, with everything it needs inside.
 
-### 2. Java on the web server
+#### 2. Java on the web server
 
 Any Java 17 or later, without a desktop:
 
@@ -106,7 +197,7 @@ sudo dnf install java-17-openjdk-headless
 
 On Debian and Ubuntu: `sudo apt install openjdk-17-jre-headless`.
 
-### 3. An account of its own, and the jar
+#### 3. An account of its own, and the jar
 
 ```bash
 sudo useradd --system --create-home --shell /bin/bash apachemcp
@@ -127,7 +218,7 @@ scp build/libs/apache-mcp-0.1.0-SNAPSHOT.jar www.example.org:/tmp/apache-mcp.jar
 sudo install -o root -g root -m 644 /tmp/apache-mcp.jar /opt/apache-mcp/apache-mcp.jar
 ```
 
-### 4. What the account may read
+#### 4. What the account may read
 
 `apache_logs` and `apache_configtest` tell you afterwards what is still out of reach, so you can
 start with the logs and add the rest only if you need it.
@@ -164,7 +255,7 @@ start with the logs and add the rest only if you need it.
   If the check still fails on a key file, the choice is yours: give the account read access to
   the keys, or live with `apache_configtest` failing on that line and read the rest of its answer.
 
-### 5. mod_status, for `apache_status`
+#### 5. mod_status, for `apache_status`
 
 Skip this if you don't want live figures. Put this in a file of its own, for example
 `/etc/httpd/conf.d/server-status.conf`, check it and reload:
@@ -187,7 +278,7 @@ sudo systemctl reload httpd
 If the site redirects everything to https or has several virtual hosts, the page may live at
 another address: set `APACHE_STATUS_URL` to it (step 6).
 
-### 6. An ssh key that can only start the program
+#### 6. An ssh key that can only start the program
 
 On your own computer, make a key for this purpose alone:
 
@@ -206,7 +297,7 @@ Whoever holds that key gets the program and nothing else: no shell, no file copy
 Settings go in front of `java` in the same line, for example
 `command="env APACHE_STATUS_URL=http://127.0.0.1:8080/server-status?auto /usr/bin/java -jar ..."`.
 
-### 7. Try it by hand
+#### 7. Try it by hand
 
 From your computer, this should print one line of JSON that names `apache-mcp` and its version:
 
@@ -214,7 +305,7 @@ From your computer, this should print one line of JSON that names `apache-mcp` a
 echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"try","version":"0"}}}' | ssh -i ~/.ssh/apache-mcp apachemcp@www.example.org
 ```
 
-### 8. Tell your MCP client
+#### 8. Tell your MCP client
 
 Claude Code:
 
@@ -238,14 +329,14 @@ Claude Desktop and other clients that take a JSON entry:
 The first connection must not stop to ask about the host's key: connect once by hand (step 7)
 and accept it.
 
-### Updating and removing
+#### Updating and removing
 
 A new version is a new jar copied over the old one (step 3); the next connection uses it. To
 remove everything: delete the client's entry, then on the server `sudo userdel -r apachemcp`,
 `sudo rm -r /opt/apache-mcp`, and take the account's entries off the folders with
 `sudo setfacl -x u:apachemcp <folder>`.
 
-### On the web server itself
+#### On the web server itself
 
 With the client on the same machine as httpd, there is no ssh: the client's command is
 `java -jar /opt/apache-mcp/apache-mcp.jar`, run as a user with the rights of step 4.
@@ -355,13 +446,18 @@ particular virtual host; `apache_directives` for the host and path shows those.
 ```bash
 ./gradlew check       # tests and the coverage gate (95% of lines and of branches)
 ./gradlew shadowJar   # build/libs/apache-mcp-<version>.jar, everything inside
+./gradlew packages    # the jar, and an RPM and a DEB in build/distributions
 ```
+
+The packages are made in pure Java (the Nebula ospackage plugin), so they build on any machine;
+`packaging/` holds the launcher, the settings file and the scripts they run on install and
+removal. A release is built with `-PreleaseVersion=0.1.0`.
 
 Built with Java 27 to Java 17 bytecode; the MCP Java SDK is the only library.
 
 CI: every push to `master` runs `ci/check.sh` on a clean checkout (Forgejo Actions,
 `.forgejo/workflows/check.yml`): the checks above, then the jar must start and answer an MCP
-`initialize`.
+`initialize`, and both packages must be built.
 
 ## Licence
 
