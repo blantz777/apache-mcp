@@ -1,5 +1,5 @@
 #!/bin/sh
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: Apache-2.0
 # Copyright (C) 2026 Brian Lantz
 
 # After install or upgrade: an account of its own for apache-mcp, and read access for it to

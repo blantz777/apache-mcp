@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2026 Brian Lantz
 plugins {
     id 'java'
@@ -45,7 +45,7 @@ tasks.named('shadowJar') {
     archiveClassifier = ''
     mergeServiceFiles()
     from(rootDir) {
-        include 'LICENSE'
+        include 'LICENSE', 'NOTICE'
         into 'META-INF/apache-mcp'
     }
     manifest { attributes 'Main-Class': application.mainClass.get(), 'Implementation-Version': project.version }
@@ -71,7 +71,7 @@ ospackage {
             'configuration change before it is installed. Read-only unless the reload tool is switched on. ' +
             'Serves MCP on stdin and stdout, usually started over ssh, or as a service on a loopback port.'
     url = 'https://github.com/blantz777/apache-mcp'
-    license = 'GPL-3.0-or-later'
+    license = 'Apache-2.0'
     vendor = 'Brian Lantz'
     maintainer = 'Brian Lantz'
     user = 'root'
@@ -82,7 +82,7 @@ ospackage {
         rename { 'apache-mcp.jar' }
         fileMode = 0644
     }
-    from('LICENSE') {
+    from(files('LICENSE', 'NOTICE')) {
         into '/usr/share/doc/apache-mcp'
         fileMode = 0644
     }

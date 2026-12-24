@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: Apache-2.0
 # Copyright (C) 2026 Brian Lantz
 
 # apache-mcp in port mode: MCP over HTTP on 127.0.0.1, for httpd on this host to pass on over TLS.

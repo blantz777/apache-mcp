@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
 # apache-mcp
 
 An MCP server for the Apache HTTP Server (cluster-build#85): an assistant reads httpd's
@@ -584,4 +584,6 @@ CI: every push to `master` runs `ci/check.sh` on a clean checkout (Forgejo Actio
 
 ## Licence
 
-GPL-3.0-or-later. See `LICENSE`.
+Apache License, Version 2.0: see [LICENSE](LICENSE) and [NOTICE](NOTICE). The libraries inside the
+single jar (the MCP Java SDK and what it needs) keep their own licences. This project is not part of
+the Apache Software Foundation; it only works with its web server.

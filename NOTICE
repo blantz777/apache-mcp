@@ -1,0 +1,10 @@
+apache-mcp
+Copyright 2026 Brian Lantz
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+It works with the Apache HTTP Server (https://httpd.apache.org), which is not
+included, and is not a project of the Apache Software Foundation.
+
+The single runnable jar also contains the MCP Java SDK and the libraries it
+needs, unchanged, each under its own licence.

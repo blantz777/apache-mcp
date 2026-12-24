@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 600" width="1100" height="600" role="img" aria-labelledby="t d" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
-  <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+  <!-- SPDX-License-Identifier: Apache-2.0 -->
   <!-- Copyright (C) 2026 Brian Lantz -->
   <title id="t">How apache-mcp works</title>
   <desc id="d">An MCP client on your computer starts apache-mcp on the web server over ssh. apache-mcp runs httpd's own read-only commands, reads the configuration files, fetches mod_status and a probe address, reads the log files, checks the certificates and backends the configuration names, and answers in text.</desc>
