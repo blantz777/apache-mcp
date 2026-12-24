@@ -150,11 +150,11 @@ The releases page has an RPM (Rocky Linux, RHEL, Fedora) and a DEB (Debian, Ubun
 one for your server to it and install it there:
 
 ```bash
-sudo dnf install ./apache-mcp-0.2.0-1.noarch.rpm
+sudo dnf install ./apache-mcp-0.2.1-1.noarch.rpm
 ```
 
 ```bash
-sudo apt install ./apache-mcp_0.2.0-1_all.deb
+sudo apt install ./apache-mcp_0.2.1-1_all.deb
 ```
 
 What that does, and nothing more:
@@ -223,7 +223,7 @@ Copy the jar from your computer and put it in place (root owns it, so the accoun
 cannot change it):
 
 ```bash
-scp build/libs/apache-mcp-0.2.0-SNAPSHOT.jar www.example.org:/tmp/apache-mcp.jar
+scp build/libs/apache-mcp-0.2.1-SNAPSHOT.jar www.example.org:/tmp/apache-mcp.jar
 ```
 
 ```bash
@@ -574,7 +574,7 @@ particular virtual host; `apache_directives` for the host and path shows those.
 
 The packages are made in pure Java (the Nebula ospackage plugin), so they build on any machine;
 `packaging/` holds the launcher, the settings file and the scripts they run on install and
-removal. A release is built with `-PreleaseVersion=0.2.0`.
+removal. A release is built with `-PreleaseVersion=0.2.1`.
 
 Built with Java 27 to Java 17 bytecode; the MCP Java SDK is the only library.
 
