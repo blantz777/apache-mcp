@@ -20,6 +20,9 @@ jobs:
           export PATH=$PATH:/opt/homebrew/bin:/opt/local/bin:/usr/bin:/bin
           dir=$HOME/ai-env/ci/apache-mcp
           [ -d "$dir/.git" ] || git clone -q "${{ github.event.repository.ssh_url }}" "$dir"
+          # The repository can move (it went from one organization to another), so the checkout
+          # follows the address this push came from.
+          git -C "$dir" remote set-url origin "${{ github.event.repository.ssh_url }}"
           git -C "$dir" fetch -q --prune origin
           git -C "$dir" checkout -q --force --detach "${{ github.sha }}"
           git -C "$dir" clean -q -fd
