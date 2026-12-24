@@ -12,6 +12,21 @@ It exists because the one server found for httpd
 checks only the configuration on disk, gives no structured view of what applies to a host and
 path, and has no log filters.
 
+## How it works
+
+![An MCP client on your computer starts apache-mcp on the web server over ssh; apache-mcp runs httpd's read-only commands, reads the configuration files, fetches mod_status and a probe address, reads the log files and checks the certificates and backends the configuration names](docs/how-it-works.svg)
+
+1. Your MCP client (Claude Code, Claude Desktop or another) starts the jar on the web server
+   through ssh and talks to it over that connection. No port is opened on the web server, and the
+   program ends when the connection closes.
+2. The program lists its tools. When the assistant calls one, the program does the work on the
+   web server and answers in plain text.
+3. The answers come from five places: httpd's own read-only commands, the configuration files
+   (read into a tree, includes followed, every line with its file and number), mod_status' page
+   and the site's own address, the log files with their rotated copies, and what the
+   configuration names: each site's certificate file and each proxied backend's port.
+4. Before anything is returned, visitors' addresses are masked and passwords are starred.
+
 ## Quick start
 
 Two steps, if your own account on the web server can read httpd's configuration and logs. Java 17
@@ -55,21 +70,6 @@ Usable, with 1 thing(s) to fix for the tools that need them.
 Everything under [Installing](#installing) is for a setup you keep: a package that does the
 steps for you, or the same by hand with an account of its own and an ssh key that can only start
 the program.
-
-## How it works
-
-![An MCP client on your computer starts apache-mcp on the web server over ssh; apache-mcp runs httpd's read-only commands, reads the configuration files, fetches mod_status and a probe address, reads the log files and checks the certificates and backends the configuration names](docs/how-it-works.svg)
-
-1. Your MCP client (Claude Code, Claude Desktop or another) starts the jar on the web server
-   through ssh and talks to it over that connection. No port is opened on the web server, and the
-   program ends when the connection closes.
-2. The program lists its tools. When the assistant calls one, the program does the work on the
-   web server and answers in plain text.
-3. The answers come from five places: httpd's own read-only commands, the configuration files
-   (read into a tree, includes followed, every line with its file and number), mod_status' page
-   and the site's own address, the log files with their rotated copies, and what the
-   configuration names: each site's certificate file and each proxied backend's port.
-4. Before anything is returned, visitors' addresses are masked and passwords are starred.
 
 ## Tools
 
