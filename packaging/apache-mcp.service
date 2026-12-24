@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Brian Lantz
+
+# apache-mcp in port mode: MCP over HTTP on 127.0.0.1, for httpd on this host to pass on over TLS.
+# Not started by the package:  systemctl enable --now apache-mcp
+# Its settings are in /etc/apache-mcp/apache-mcp.conf, its token in /etc/apache-mcp/token, and its
+# record of who called what in the journal:  journalctl -u apache-mcp
+[Unit]
+Description=apache-mcp, an MCP server for the Apache HTTP Server (port mode)
+Documentation=https://github.com/blantz777/apache-mcp
+After=network.target
+
+[Service]
+User=apachemcp
+ExecStart=/usr/bin/apache-mcp serve
+Restart=on-failure
+RestartSec=5
+
+# It reads: /usr and /etc are read-only to it, and home folders too.
+ProtectSystem=full
+ProtectHome=read-only
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+# The reload tool runs sudo, which this forbids: see "The reload tool in port mode" in the README
+# before switching that tool on.
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

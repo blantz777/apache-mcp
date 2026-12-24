@@ -12,6 +12,13 @@ case "${1:-}" in
   *) exit 0 ;;
 esac
 
+# The token was made by the install, not shipped in the package, so it is removed here.
+rm -f /etc/apache-mcp/token
+rmdir /etc/apache-mcp 2>/dev/null || true
+if command -v systemctl >/dev/null 2>&1; then
+  systemctl daemon-reload >/dev/null 2>&1 || true
+fi
+
 if command -v setfacl >/dev/null 2>&1 && getent passwd "$user" >/dev/null 2>&1; then
   for dir in /var/log/httpd /var/log/apache2; do
     [ -d "$dir" ] || continue

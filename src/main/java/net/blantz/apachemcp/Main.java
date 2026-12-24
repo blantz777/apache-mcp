@@ -6,15 +6,23 @@ import io.modelcontextprotocol.json.McpJsonDefaults;
 import io.modelcontextprotocol.json.McpJsonMapper;
 import io.modelcontextprotocol.server.McpServer;
 import io.modelcontextprotocol.server.McpServerFeatures.SyncToolSpecification;
+import io.modelcontextprotocol.server.McpStatelessServerFeatures;
 import io.modelcontextprotocol.server.McpSyncServer;
 import io.modelcontextprotocol.server.transport.StdioServerTransportProvider;
 import io.modelcontextprotocol.spec.McpSchema;
+import java.io.IOException;
+import java.io.PrintStream;
+import java.security.SecureRandom;
+import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
-/** The apache-mcp server: Apache httpd's configuration, status and logs over MCP on stdio. */
+/**
+ * The apache-mcp server: Apache httpd's configuration, status and logs over MCP, on stdio or (port
+ * mode) over HTTP on a port of this host itself.
+ */
 public final class Main {
 
   /** The version the jar was built as, from its manifest; "dev" when run from class files. */
@@ -39,28 +47,41 @@ public final class Main {
       """
       apache-mcp: an MCP server for the Apache HTTP Server, over stdin and stdout.
 
-        java -jar apache-mcp.jar            serve (what an MCP client starts)
+        java -jar apache-mcp.jar            serve on stdin and stdout (what an MCP client starts)
+        java -jar apache-mcp.jar serve      port mode: serve over HTTP on 127.0.0.1, for a web
+                                            server in front to pass on; every request needs the token
+        java -jar apache-mcp.jar token      print a new token for port mode
         java -jar apache-mcp.jar doctor     check that this host and this user are set up for it
         java -jar apache-mcp.jar version    print the version
 
       Settings are environment variables (APACHE_BIN, APACHE_CONFIG, APACHE_STATUS_URL,
-      APACHE_PROBE_URL, APACHE_LOGS, APACHE_UNMASKED, APACHE_ALLOW_RELOAD, APACHE_RELOAD_COMMAND);
+      APACHE_PROBE_URL, APACHE_LOGS, APACHE_UNMASKED, APACHE_ALLOW_RELOAD, APACHE_RELOAD_COMMAND;
+      for port mode APACHE_MCP_PORT, APACHE_MCP_TOKEN_FILE, APACHE_MCP_HOSTS, APACHE_MCP_ORIGINS);
       the README describes them.""";
 
   /**
    * Serves, or with a command does that and ends.
    *
-   * @param args none to serve; {@code doctor}, {@code version} or {@code help}
+   * @param args none to serve on stdio; {@code serve}, {@code token}, {@code doctor}, {@code
+   *     version} or {@code help}
    */
   public static void main(final String[] args) {
     final Settings settings = Settings.from(System.getenv());
     final ApacheService service =
         new ApacheService(settings, new Exec(Duration.ofSeconds(30)), new Network(), java.time.Clock.systemDefaultZone());
+    final McpJsonMapper json = McpJsonDefaults.getMapper();
+    if (args.length > 0 && "serve".equals(args[0])) {
+      final HttpTransport port = serve(System.getenv(), service, !settings.reload().isEmpty(), json, System.err);
+      if (port == null) {
+        System.exit(1);
+      }
+      Runtime.getRuntime().addShutdownHook(new Thread(port::close));
+      return;
+    }
     final int code = command(args, service, System.out);
     if (code >= 0) {
       System.exit(code);
     }
-    final McpJsonMapper json = McpJsonDefaults.getMapper();
     final McpSyncServer server =
         McpServer.sync(new StdioServerTransportProvider(json))
             .serverInfo("apache-mcp", VERSION)
@@ -69,6 +90,58 @@ public final class Main {
             .tools(tools(service, json, !settings.reload().isEmpty()))
             .build();
     Runtime.getRuntime().addShutdownHook(new Thread(server::close));
+  }
+
+  /**
+   * Starts port mode.
+   *
+   * @return the open port's transport, or null when it could not start; why is on {@code err}
+   */
+  static HttpTransport serve(
+      final Map<String, String> env,
+      final ApacheService service,
+      final boolean reload,
+      final McpJsonMapper json,
+      final PrintStream err) {
+    final CallLog log = new CallLog(err, Clock.systemUTC());
+    try {
+      final Listen listen = Listen.from(env);
+      final HttpTransport transport = new HttpTransport(listen, listen.token(), json, log);
+      McpServer.sync(transport)
+          .serverInfo("apache-mcp", VERSION)
+          .instructions(INSTRUCTIONS)
+          .capabilities(McpSchema.ServerCapabilities.builder().tools(false).build())
+          .tools(catalog(service, json, reload).stream().map(entry -> logged(entry, log)).toList())
+          .build();
+      final int port = transport.start();
+      log.note(
+          "listening on http://127.0.0.1:" + port + HttpTransport.PATH + ", version " + VERSION
+              + (reload ? ", the reload tool is on" : ", read-only"));
+      return transport;
+    } catch (IOException | IllegalArgumentException e) {
+      err.println("apache-mcp serve: " + e.getMessage());
+      return null;
+    }
+  }
+
+  /** A tool for port mode: the same handler, with each call written to the call log. */
+  static McpStatelessServerFeatures.SyncToolSpecification logged(final Entry entry, final CallLog log) {
+    return McpStatelessServerFeatures.SyncToolSpecification.builder()
+        .tool(entry.tool())
+        .callHandler(
+            (context, request) -> {
+              final Map<String, Object> arguments = request.arguments() == null ? Map.of() : request.arguments();
+              final long start = System.nanoTime();
+              final McpSchema.CallToolResult result = call(entry.handler(), arguments);
+              log.call(
+                  String.valueOf(context.get(HttpTransport.FROM)),
+                  entry.tool().name(),
+                  arguments,
+                  (System.nanoTime() - start) / 1_000_000,
+                  Boolean.TRUE.equals(result.isError()));
+              return result;
+            })
+        .build();
   }
 
   /**
@@ -85,6 +158,9 @@ public final class Main {
         final Doctor.Report report = service.doctor();
         out.println(report.text());
         return report.usable() ? 0 : 1;
+      case "token":
+        out.println(Listen.fresh(new SecureRandom()));
+        return 0;
       case "version", "--version":
         out.println("apache-mcp " + VERSION);
         return 0;
@@ -115,9 +191,30 @@ public final class Main {
       "since":{"type":"string","description":"Only the last so long: a number and m, h or d, e.g. 30m, 2h, 7d. Rotated copies of the log are read too when it reaches that far back."},
       "summary":{"type":"boolean","description":"Counts instead of lines."}""";
 
+  /**
+   * A tool and what answers it.
+   *
+   * @param tool its name, description and arguments
+   * @param handler what turns its arguments into text
+   */
+  record Entry(McpSchema.Tool tool, Handler handler) {}
+
+  /** The tools as stdio serves them. */
   static List<SyncToolSpecification> tools(
       final ApacheService service, final McpJsonMapper json, final boolean reload) {
-    final List<SyncToolSpecification> tools = new ArrayList<>();
+    return catalog(service, json, reload).stream()
+        .map(
+            entry ->
+                SyncToolSpecification.builder()
+                    .tool(entry.tool())
+                    .callHandler((exchange, request) -> call(entry.handler(), request.arguments()))
+                    .build())
+        .toList();
+  }
+
+  static List<Entry> catalog(
+      final ApacheService service, final McpJsonMapper json, final boolean reload) {
+    final List<Entry> tools = new ArrayList<>();
     tools.add(
         tool(json, true, "apache_info",
             "The server's version, how it was built, its MPM and where its files are (httpd -V).",
@@ -243,7 +340,7 @@ public final class Main {
     return tools;
   }
 
-  private static SyncToolSpecification tool(
+  private static Entry tool(
       final McpJsonMapper json,
       final boolean readOnly,
       final String name,
@@ -255,10 +352,7 @@ public final class Main {
             .description(description)
             .annotations(new McpSchema.ToolAnnotations(null, readOnly, false, readOnly, false, null))
             .build();
-    return SyncToolSpecification.builder()
-        .tool(tool)
-        .callHandler((exchange, request) -> call(handler, request.arguments()))
-        .build();
+    return new Entry(tool, handler);
   }
 
   static McpSchema.CallToolResult call(final Handler handler, final Map<String, Object> arguments) {

@@ -3,7 +3,7 @@
 # Copyright (C) 2026 Brian Lantz
 
 # After install or upgrade: an account of its own for apache-mcp, and read access for it to
-# httpd's logs. Safe to run again. Nothing else is changed: no service is started, no port opened,
+# httpd's logs, and a token for port mode. Safe to run again. No service is started, no port opened,
 # and the certificates' folders are left alone ("apache-mcp doctor" says if they are needed).
 set -e
 user=apachemcp
@@ -21,6 +21,19 @@ if command -v setfacl >/dev/null 2>&1; then
     setfacl -d -m "u:$user:r" "$dir"
     find "$dir" -maxdepth 1 -type f -exec setfacl -m "u:$user:r" {} +
   done
+fi
+
+# A token for port mode, made once and kept across upgrades; only the account can read it. Port
+# mode itself stays off until its service is enabled.
+token=/etc/apache-mcp/token
+if [ ! -s "$token" ]; then
+  (umask 077 && od -An -N32 -tx1 /dev/urandom | tr -d ' \n' >"$token" && echo >>"$token")
+  chown "$user" "$token"
+  chmod 400 "$token"
+fi
+
+if command -v systemctl >/dev/null 2>&1; then
+  systemctl daemon-reload >/dev/null 2>&1 || true
 fi
 
 echo "apache-mcp: installed. Check the setup with:  sudo -u $user apache-mcp doctor"

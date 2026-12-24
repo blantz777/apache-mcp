@@ -69,7 +69,7 @@ ospackage {
     summary = 'MCP server for the Apache HTTP Server'
     packageDescription = 'Lets an assistant read httpd\'s configuration, live status and logs, and check a ' +
             'configuration change before it is installed. Read-only unless the reload tool is switched on. ' +
-            'Serves MCP on stdin and stdout, usually started over ssh.'
+            'Serves MCP on stdin and stdout, usually started over ssh, or as a service on a loopback port.'
     url = 'https://github.com/blantz777/apache-mcp'
     license = 'GPL-3.0-or-later'
     vendor = 'Brian Lantz'
@@ -95,6 +95,11 @@ ospackage {
         fileMode = 0644
         fileType = CONFIG | NOREPLACE
     }
+    from('packaging/apache-mcp.service') {
+        into '/usr/lib/systemd/system'
+        fileMode = 0644
+    }
+    preUninstall file('packaging/prerm.sh')
     postInstall file('packaging/postinst.sh')
     postUninstall file('packaging/postrm.sh')
 }

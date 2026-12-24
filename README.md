@@ -3,8 +3,9 @@
 
 An MCP server for the Apache HTTP Server (cluster-build#85): an assistant reads httpd's
 configuration, live status and logs, and checks a configuration change before it is installed.
-It runs on the web server's own host, as one jar over stdio, and is read-only unless you switch
-the reload tool on.
+It runs on the web server's own host, as one jar, and is read-only unless you switch the reload
+tool on. An MCP client starts it over ssh (stdio), or reaches it through the web server itself
+([port mode](#port-mode)).
 
 It exists because the one server found for httpd
 ([AIops-tools/Apache-AIops](https://github.com/AIops-tools/Apache-AIops), read 2026-12-23, not run)
@@ -126,6 +127,15 @@ the program.
 | `APACHE_ALLOW_RELOAD` | `false` | List and allow `apache_reload` |
 | `APACHE_RELOAD_COMMAND` | `<APACHE_BIN> -k graceful` | The reload command, e.g. `sudo systemctl reload httpd` |
 
+Port mode (`apache-mcp serve`) has four more:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `APACHE_MCP_PORT` | `8642` | The port on 127.0.0.1. There is no setting for another address |
+| `APACHE_MCP_TOKEN_FILE` | `/etc/apache-mcp/token` | The file that holds the token: one line, at least 32 characters, not readable by other accounts |
+| `APACHE_MCP_HOSTS` | none | Host names a request may be addressed to besides `localhost` and `127.0.0.1`, separated by commas. Needed only with `ProxyPreserveHost On` |
+| `APACHE_MCP_ORIGINS` | none | Origins a browser's request may carry, separated by commas. With none, no web page can call the server |
+
 ## Installing
 
 Two ways to a setup you keep: a package, or the same steps by hand. Neither was tried on a real
@@ -153,10 +163,12 @@ What that does, and nothing more:
 - puts the jar in `/usr/share/apache-mcp`, a launcher at `/usr/bin/apache-mcp` and the settings
   file `/etc/apache-mcp/apache-mcp.conf` (yours to edit; an upgrade keeps it);
 - creates the account `apachemcp` (home `/var/lib/apache-mcp`) and lets it read `/var/log/httpd`
-  or `/var/log/apache2`, including the files logrotate makes later.
+  or `/var/log/apache2`, including the files logrotate makes later;
+- for [port mode](#port-mode), makes a token in `/etc/apache-mcp/token` that only that account can
+  read, and installs the service `apache-mcp.service`, switched off.
 
-It starts no service and opens no port. Removing the package takes the log access away again and
-leaves the account. Then:
+It starts no service and opens no port. Removing the package stops the service if you started it,
+takes the token and the log access away again, and leaves the account. Then:
 
 1. Check the setup, and do what it says:
 
@@ -341,6 +353,111 @@ remove everything: delete the client's entry, then on the server `sudo userdel -
 With the client on the same machine as httpd, there is no ssh: the client's command is
 `java -jar /opt/apache-mcp/apache-mcp.jar`, run as a user with the rights of step 4.
 
+## Port mode
+
+Without ssh: the program runs as a service on the web server and listens on a port of that host's
+own loopback address, and httpd passes `https://your.site/mcp` on to it. Use it when your MCP
+client cannot start a program over ssh, or when several people or machines share the server.
+
+```
+MCP client ── https, with the token ──▶ httpd ── http on 127.0.0.1:8642 ──▶ apache-mcp serve
+```
+
+The tools are the same. What differs is who may call them, so port mode has guards of its own:
+
+- **Loopback only.** The port is bound to 127.0.0.1 and no setting changes that. From outside
+  the host it is reached only through httpd, over httpd's TLS.
+- **A token on every request.** Without `Authorization: Bearer <token>` the answer is 401, whatever
+  was asked. The program does not start without a token file, with one that other accounts can
+  read, or with a token shorter than 32 characters.
+- **Its own names only.** A request addressed to a host name the server does not go by is refused,
+  so a web page cannot reach the port through a name of its own that points at 127.0.0.1.
+- **No web pages.** A request that carries an `Origin` header is refused unless you allowed that
+  origin.
+- **A record of every call.** One line per tool call and per refused request: the time, the tool,
+  the names of its arguments (never their values), who called, how long it took.
+
+### Setting it up
+
+1. Install the package (above), or by hand make a token only the account can read:
+
+   ```bash
+   java -jar apache-mcp.jar token > token && chmod 600 token
+   ```
+
+2. Start it. With the package:
+
+   ```bash
+   sudo systemctl enable --now apache-mcp
+   ```
+
+   By hand, as the account that reads httpd's files:
+
+   ```bash
+   APACHE_MCP_TOKEN_FILE=$PWD/token java -jar apache-mcp.jar serve
+   ```
+
+3. Let httpd pass it on. Inside the virtual host that serves your site over TLS:
+
+   ```apache
+   <Location "/mcp">
+       ProxyPass "http://127.0.0.1:8642/mcp"
+       # Better still, only from where you work:
+       # Require ip 203.0.113.0/24
+   </Location>
+   ```
+
+   Never put it in a virtual host without TLS: the token would cross the network in the clear.
+   Do not put `/mcp` behind Basic auth: both use the `Authorization` header, and the token would
+   never arrive. On a host with SELinux, httpd needs `httpd_can_network_connect` to reach a port
+   (`sudo setsebool -P httpd_can_network_connect 1`), as for any other backend.
+
+4. Try it. The token is in `/etc/apache-mcp/token` (`sudo cat` it):
+
+   ```bash
+   curl -s https://www.example.org/mcp -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+   ```
+
+5. Tell your MCP client the address and the header. In Claude Code:
+
+   ```bash
+   claude mcp add --transport http apache https://www.example.org/mcp --header "Authorization: Bearer $TOKEN"
+   ```
+
+The record of calls goes to standard error, which the service keeps:
+
+```bash
+sudo journalctl -u apache-mcp
+```
+
+```
+2026-12-23T10:15:30Z apache-mcp call apache_error_log (host,since) from 203.0.113.9 12ms ok
+2026-12-23T10:15:41Z apache-mcp refused 401 token from 198.51.100.7
+```
+
+To change the token, write a new one to the file and restart the service; every client then needs
+the new one.
+
+### The reload tool in port mode
+
+The service may not gain rights it was not started with (`NoNewPrivileges`), so `sudo` does not
+work inside it, and the account cannot reload httpd. To switch the reload tool on you lift that
+for this service and allow the one command:
+
+```bash
+sudo systemctl edit apache-mcp        # add:  [Service]  and  NoNewPrivileges=false
+echo 'apachemcp ALL=(root) NOPASSWD: /usr/bin/systemctl reload httpd' | sudo tee /etc/sudoers.d/apache-mcp
+```
+
+and in `/etc/apache-mcp/apache-mcp.conf`:
+
+```
+APACHE_ALLOW_RELOAD=true
+APACHE_RELOAD_COMMAND="sudo systemctl reload httpd"
+```
+
+Think twice: in port mode everyone who holds the token can then reload the web server.
+
 ## Using it
 
 You don't call the tools yourself: you ask, and the assistant picks them. What follows shows
@@ -441,6 +558,12 @@ particular virtual host; `apache_directives` for the host and path shows those.
 - `httpd -k graceful`, the default reload command, starts httpd when it is not running. Set
   `APACHE_RELOAD_COMMAND` (for example `sudo systemctl reload httpd`) where that matters.
 
+- Port mode answers every request in one JSON body and keeps no session: it opens no stream
+  (a `GET` is answered 405), which the tools here never need. One token is shared by every
+  caller; there is no sign-in per person (no OAuth), so a client must be able to send a header.
+- Port mode was tried with curl, with the MCP Java SDK's client and behind httpd 2.4 as the
+  proxy. The service file and the package's scripts were built but not yet run on a Linux host.
+
 ## Build
 
 ```bash
@@ -457,7 +580,7 @@ Built with Java 27 to Java 17 bytecode; the MCP Java SDK is the only library.
 
 CI: every push to `master` runs `ci/check.sh` on a clean checkout (Forgejo Actions,
 `.forgejo/workflows/check.yml`): the checks above, then the jar must start and answer an MCP
-`initialize`, and both packages must be built.
+`initialize` on stdio and in port mode, and both packages must be built.
 
 ## Licence
 
